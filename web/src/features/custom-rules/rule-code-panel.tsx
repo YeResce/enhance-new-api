@@ -58,8 +58,8 @@ export function RuleCodePanel(props: Props) {
               ? t('Invalid rule code at {{path}}', { path: props.issue.path })
               : t('Invalid JSON')}
           </AlertTitle>
-          <AlertDescription className='font-mono text-xs break-all'>
-            {props.issue.message}
+          <AlertDescription className='break-all'>
+            {t(props.issue.messageKey)}
           </AlertDescription>
         </Alert>
       )}

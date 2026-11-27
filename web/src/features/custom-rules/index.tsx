@@ -25,13 +25,21 @@ import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
-import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import {
+  Alert,
+  AlertAction,
+  AlertDescription,
+  AlertTitle,
+} from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { FormDirtyIndicator } from '@/features/system-settings/components/form-dirty-indicator'
 import { FormNavigationGuard } from '@/features/system-settings/components/form-navigation-guard'
 import { SettingsPageFormActions } from '@/features/system-settings/components/settings-page-context'
 import { SettingsSection } from '@/features/system-settings/components/settings-section'
-import { handleServerError, markServerErrorHandled } from '@/lib/handle-server-error'
+import {
+  handleServerError,
+  markServerErrorHandled,
+} from '@/lib/handle-server-error'
 import { getServerErrorStatus } from '@/lib/server-error-message'
 
 import { getCustomRules, saveCustomRules } from './api'
@@ -44,8 +52,8 @@ import {
 import { RuleCodePanel } from './rule-code-panel'
 import { RulePolicyControls } from './rule-policy-controls'
 import { RulePreview } from './rule-preview'
-import type { RuleWorkspaceHandle } from './rule-workspace'
 import { RuleSummaryList } from './rule-summary-list'
+import type { RuleWorkspaceHandle } from './rule-workspace'
 import { customRuleTemplate } from './templates'
 import type { Rule, RuleDocument, RuleState, WorkspaceDraft } from './types'
 
@@ -79,7 +87,9 @@ function draftOf(document: RuleDocument): WorkspaceDraft {
 /** Positions of rules that still exist; the server rejects unknown rule ids. */
 function layoutFor(rules: Rule[], layout: RuleDocument['layout']) {
   return Object.fromEntries(
-    rules.filter((rule) => layout[rule.id]).map((rule) => [rule.id, layout[rule.id]])
+    rules
+      .filter((rule) => layout[rule.id])
+      .map((rule) => [rule.id, layout[rule.id]])
   )
 }
 
@@ -93,7 +103,10 @@ export function CustomRules() {
   // A failed reload keeps the loaded rules and the unsaved draft on screen.
   if (!query.data) return <ErrorState onRetry={() => void query.refetch()} />
   return (
-    <CustomRuleEditor initial={query.data} onReload={() => void query.refetch()} />
+    <CustomRuleEditor
+      initial={query.data}
+      onReload={() => void query.refetch()}
+    />
   )
 }
 
@@ -119,26 +132,24 @@ function CustomRuleEditor(props: { initial: RuleState; onReload: () => void }) {
 
   const blocksPolicy = useMemo<RulePolicy | null>(
     () =>
-      draft.error
-        ? null
-        : { version: 1, enabled, mode, rules: draft.rules },
+      draft.error ? null : { version: 1, enabled, mode, rules: draft.rules },
     [draft, enabled, mode]
   )
   const codeResult = useMemo(
     () => (editorMode === 'code' ? parseRulePolicy(code) : null),
     [editorMode, code]
   )
-  const codePolicy = codeResult && 'policy' in codeResult ? codeResult.policy : null
-  const codeIssue = codeResult && 'issue' in codeResult ? codeResult.issue : null
+  const codePolicy =
+    codeResult && 'policy' in codeResult ? codeResult.policy : null
+  const codeIssue =
+    codeResult && 'issue' in codeResult ? codeResult.issue : null
 
   // The policy that is saved and tested: the blocks in block mode, the code in
   // code mode. It is null while either of them cannot be saved.
   const policy = editorMode === 'code' ? codePolicy : blocksPolicy
   const document = useMemo<RuleDocument | null>(
     () =>
-      policy
-        ? { policy, layout: layoutFor(policy.rules, draft.layout) }
-        : null,
+      policy ? { policy, layout: layoutFor(policy.rules, draft.layout) } : null,
     [policy, draft.layout]
   )
   const ruleCount = policy?.rules.length ?? 0
@@ -241,7 +252,9 @@ function CustomRuleEditor(props: { initial: RuleState; onReload: () => void }) {
   }
   const addTemplate = (kind: keyof typeof TEMPLATE_NAMES) => {
     const id = `rule_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`
-    workspace.current?.addRule(customRuleTemplate(kind, id, t(TEMPLATE_NAMES[kind])))
+    workspace.current?.addRule(
+      customRuleTemplate(kind, id, t(TEMPLATE_NAMES[kind]))
+    )
   }
   const locate = (id: string) => workspace.current?.highlight(id)
 
@@ -279,7 +292,8 @@ function CustomRuleEditor(props: { initial: RuleState; onReload: () => void }) {
     !workspaceReady ||
     !blocksPolicy ||
     ruleCount >= RULE_POLICY_LIMITS.maxRules
-  const controls = editorMode === 'code' && codePolicy ? codePolicy : { enabled, mode }
+  const controls =
+    editorMode === 'code' && codePolicy ? codePolicy : { enabled, mode }
 
   return (
     <SettingsSection title={t('Custom rules')}>
@@ -357,7 +371,8 @@ function CustomRuleEditor(props: { initial: RuleState; onReload: () => void }) {
           variant='outline'
           className='ms-auto'
           disabled={
-            save.isPending || (editorMode === 'blocks' ? !blocksPolicy : !codePolicy)
+            save.isPending ||
+            (editorMode === 'blocks' ? !blocksPolicy : !codePolicy)
           }
           onClick={editorMode === 'blocks' ? showCode : showBlocks}
         >
@@ -366,7 +381,9 @@ function CustomRuleEditor(props: { initial: RuleState; onReload: () => void }) {
           ) : (
             <Eye data-icon='inline-start' />
           )}
-          {editorMode === 'blocks' ? t('Switch to JSON') : t('Switch to Visual')}
+          {editorMode === 'blocks'
+            ? t('Switch to JSON')
+            : t('Switch to Visual')}
         </Button>
       </div>
       {editorMode === 'code' && (

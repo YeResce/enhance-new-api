@@ -21,12 +21,7 @@ import { memo, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Collapsible,
   CollapsibleContent,
@@ -45,12 +40,7 @@ import {
 import { previewCustomRules } from './api'
 import { describeActions, useRuleLabels } from './labels'
 import { isBooleanField, isNumericField } from './lib/rule-policy-schema'
-import type {
-  ConditionResult,
-  FieldName,
-  RuleDocument,
-  Scope,
-} from './types'
+import type { ConditionResult, FieldName, RuleDocument, Scope } from './types'
 
 const UNAVAILABLE = 'unavailable'
 
@@ -260,7 +250,10 @@ export const RulePreview = memo(function RulePreview(props: Props) {
               <p>{t('No active rules for this event.')}</p>
             )}
             {preview.data.rules.map((rule) => (
-              <div key={rule.id} className='space-y-2 rounded border p-2 text-sm'>
+              <div
+                key={rule.id}
+                className='space-y-2 rounded border p-2 text-sm'
+              >
                 <p>
                   {rule.name}: {rule.matched ? t('Matched') : t('Not matched')}
                 </p>

@@ -63,7 +63,9 @@ export function RulePolicyControls(props: Props) {
         >
           <SelectTrigger id='custom-rules-mode' className='w-44'>
             <SelectValue>
-              {props.mode === 'monitor' ? t('Observe only') : t('Enforce rules')}
+              {props.mode === 'monitor'
+                ? t('Observe only')
+                : t('Enforce rules')}
             </SelectValue>
           </SelectTrigger>
           <SelectContent>

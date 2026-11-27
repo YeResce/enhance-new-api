@@ -13,6 +13,8 @@
 
 画布支持拖拽、吸附、缩放、撤销、重做、自动整理，以及右键复制和删除。规则名称、适用入口和启停状态直接显示在最上方的事件积木中。画布下方同步生成文字说明，不需要编写代码或 JSON。
 
+管理员也可以切换到 **JSON 代码模式**，直接编辑规则本体（内部协议 v1 的 `policy`）。代码与积木双向同步：从积木切换到代码会生成格式化 JSON；在代码模式保存无效 JSON 或无法表示的规则时保存被阻止并定位到具体位置；切回积木时代码改动经确认后重建画布，积木位置按规则 ID 保留。代码只包含 `policy`，不含画布坐标。
+
 “重新加载”可以放弃尚未保存的修改并恢复当前已保存配置；它不是历史版本回滚。多人同时编辑时，旧版本保存会返回冲突，保留编辑中的积木，管理员可选择重新加载。
 
 ## 预制积木
@@ -56,7 +58,7 @@
 
 ## 内部协议 v1
 
-本节供后续维护和扩展使用；管理员通过积木界面即可完成配置。
+本节供后续维护和扩展使用；管理员通过积木界面或 JSON 代码模式即可完成配置。
 
 配置保存在现有 `options` 表的 `CustomRegistrationRules` 项中，无新增表或迁移。服务端保存完整校验后的规则树和每条顶层规则的画布坐标，不保存或运行 Blockly 生成的 JavaScript。
 
@@ -122,44 +124,43 @@
 
 ## 本次验证记录
 
-执行通过：
+执行通过（2026-11-28，Windows 10 本机）：
 
 ```bash
-go test ./controller ./model ./service ./middleware ./router ./setting/registrationrule
 go build ./...
+go vet ./controller ./model ./service ./middleware ./router ./setting/registrationrule
+go test ./controller -run 'TestCustomRule' -count=1 -v   # 15 个用例全部通过（SQLite 3.50.4）
+go test ./controller ./model ./service ./middleware ./router -count=1
+# 失败集合与改动前基线完全一致（114 个既有失败，均为 Windows TempDir
+# 文件锁导致的测试清理失败，与注册规则无关）；无新增失败。
 cd web
-bun run typecheck
-bunx oxlint -c .oxlintrc.json src/features/custom-rules src/features/system-settings/security/abuse-labels.ts src/features/system-settings/security/section-registry.tsx src/features/system-settings/security/invite-rewards-management.tsx src/i18n/static-keys.ts
-bun run test src/features/custom-rules/__tests__/ src/features/system-settings/security/__tests__/ src/features/auth/sign-up/__tests__/registration-protection.test.tsx
-bun run build
-bun run i18n:sync
+bun check -b                       # 无类型错误
+oxlint（涉及文件）                  # 0 error
+bun run test src/features/custom-rules src/features/dashboard
+# 54 个自定义规则用例 + 79 个 dashboard 用例全部通过
+bun run i18n:sync                  # 七语种补齐后全部完整
 ```
 
-前端相关测试 28 个通过；类型检查通过，涉及文件 lint 无错误。Blockly 13.5.0 按编辑器需要懒加载，所需媒体资源随站点本地提供。复用现有 `SettingsSection`、`ConfirmDialog`、错误/加载状态、离开页面保护和 UI 控件；仓库原有 JSON 编辑器无法提供积木的类型插槽、吸附、嵌套、缩放和撤销能力，因此引入 Blockly 负责该能力。
+新增回归覆盖：蜜罐原因不被正式模式覆盖、审计行随请求落库并保留 inviter 关联、同步免重编译、ip_prefix/fingerprint 编译期规范化、条件语义表（contains/prefix/suffix/regex/in_cidr v4+v6/数值比较/all/any/not 可用性）、分数封顶 100、上限与非法值矩阵（规则数/节点数/嵌套/动作数/文本字节/ID/名称）、旧修订 409；前端覆盖保持挂载保存、409 冲突恢复、JSON 双向切换、撤销/重做、模板追加不重建画布、非法草稿显式确认、八语言数字格式化与趋势失败态。
 
-三数据库均使用本机隔离测试实例，未访问业务数据。新增规则配置复用 `options` 表，未修改模型 schema 或独立日志库迁移。
+三数据库矩阵 `TestCustomRulesDatabaseMatrix` 的 MySQL/PostgreSQL 分支需要 `TEST_MYSQL_DSN` / `TEST_POSTGRES_DSN` 指向真实实例；本次验证时本机实例（13316/15436）不在线且无 Docker，SQLite 分支通过，MySQL 与 PostgreSQL 分支未能运行——见"数据库验证状态"。
 
-| 数据库 | 实测版本 | 结果 |
-|---|---|---|
-| SQLite | 3.50.4 | 首次保存、内容幂等、旧修订冲突、两次重新加载、配置读取与执行通过 |
-| MySQL Community Server | 8.4.9 | 同上 |
-| PostgreSQL | 17.12（Debian 17.12-0+deb13u1） | 同上 |
+前端 Blockly 13.5.0 按编辑器需要懒加载，媒体资源随站点本地提供。JSON 代码模式复用现有 `JsonCodeEditor` 与 Zod v4 校验（客户端镜像服务端字段/动作/上限规则，保存与测试时服务端仍是最终校验）。复用现有 `SettingsSection`、`ConfirmDialog`、`SettingsPageFormActions`、`FormDirtyIndicator`、`Alert`、`Card`、`Collapsible`、`EmptyState`、`ErrorState` 与主题令牌（画布颜色经 `useThemeColor` 跟随暗色与配色预设）。
 
-运行命令：
+### 数据库验证状态
 
-```bash
-TEST_MYSQL_DSN='root@tcp(127.0.0.1:13316)/invite_rewards_test?charset=utf8mb4&parseTime=True&loc=Local' \
-TEST_POSTGRES_DSN='postgres://xbdj@127.0.0.1:15436/invite_rewards_test?sslmode=disable&client_encoding=UTF8' \
-go test ./controller -run '^TestCustomRulesDatabaseMatrix$' -count=1 -v
-```
+| 数据库 | 状态 |
+|---|---|
+| SQLite 3.50.4（glebarez 驱动） | 通过：保存、幂等、旧修订冲突、两次重新加载、配置读取与执行、批量审计写入 |
+| MySQL 8.x | 未运行：本机测试实例未在线（端口 13316 无监听），无 Docker/WSL 可用 |
+| PostgreSQL 17.x | 未运行：本机测试实例未在线（端口 15436 无监听），无 Docker/WSL 可用 |
 
-后端用例还覆盖未知字段/属性、类型错误、非法正则、OAuth 动作限制、缺失信息与 NOT、观察与正式模式、风险加分、验证码入口取消资格的继承、现有蜜罐不可绕过、预览无副作用、配置损坏后拒绝并可修复、128 KiB 请求限制，以及 root/个人访问令牌权限。通用设置 API 既不能写入，也不返回专用规则配置，避免绕过会话权限。
+本次改动涉及的数据库写入路径为 `options` 表的单行 CAS 更新（复用既有 `SaveCustomRules` 事务与 `lockForUpdate`）和 `registration_abuse_events` 的批量 INSERT（GORM `Create(&rows)`，跨三种方言由 GORM 生成方言化批量语句）。MySQL/PostgreSQL 分支待实例可用后按上文命令补跑。
 
-使用隔离 SQLite 数据库和 Chromium 实测了 root 登录、模板生成、鼠标拖动、键盘聚焦积木、保存、刷新恢复、服务端预览，以及 390px 移动端横向溢出检查。页面未出现脚本错误。截图为 `/tmp/new-api-custom-rules-browser/editor.png`、`/tmp/new-api-custom-rules-browser/mobile.png`。隔离预览服务与测试数据库验证后已关闭。
+安全参考为 OWASP ASVS 5.0.0 的 `6.3.1`、`6.3.4`、`6.3.8`、`16.2.5`、`16.3.1`、`16.3.3`，以及 Authentication / Session Management / Logging Cheat Sheet：服务端验证及执行，不允许自定义放行绕过内置控制，审计不含密码、验证码、Cookie、Authorization 或 Turnstile 令牌，相关后台接口仅 root 登录会话可用。本次不涉及登录凭据或会话协议本身的改动，不宣称完整 ASVS 合规认证。
 
 安全参考为 OWASP ASVS 5.0.0 的 `6.3.1`、`6.3.4`、`16.2.5`、`16.3.3`，以及 Authentication / Session Management Cheat Sheet：服务端验证及执行，不允许自定义放行绕过内置控制，审计不含认证凭据，相关后台接口仅 root 登录会话可用。本次不涉及登录凭据或会话协议本身的改动，不宣称完整 ASVS 合规认证。
 
 本地 3002 服务已备份并重新编译重启，页面资源已更新。原有账号余额、16 条模拟奖励和 6 条黑名单记录保留；自定义规则默认关闭，尚未向业务库写入任何启用的规则。重启结果与备份位置记录在 `/tmp/new-api-custom-rules-restart-result.json`。
 
 验证日志：`/tmp/new-api-custom-rules-backend-json.log`、`/tmp/new-api-custom-rules-backend-result.json`、`/tmp/new-api-custom-rules-matrix.log`、`/tmp/new-api-custom-rules-web-tests.log`、`/tmp/new-api-custom-rules-types.log`、`/tmp/new-api-custom-rules-lint.log`、`/tmp/new-api-custom-rules-web-build.log`、`/tmp/new-api-custom-rules-browser/check.log`。
-

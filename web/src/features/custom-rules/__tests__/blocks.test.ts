@@ -138,7 +138,12 @@ const nestedNot = (depth: number): Condition =>
       }
     : { kind: 'not', children: [nestedNot(depth - 1)] }
 const documentWith = (rules: Rule[], layout: RuleDocument['layout'] = {}) => ({
-  policy: { version: 1 as const, enabled: false, mode: 'monitor' as const, rules },
+  policy: {
+    version: 1 as const,
+    enabled: false,
+    mode: 'monitor' as const,
+    rules,
+  },
   layout,
 })
 const addRules = (rules: Rule[]) => {
@@ -170,8 +175,16 @@ test('fingerprint and subnet conditions are read as equality', () => {
 })
 
 test.each([
-  { field: 'fingerprint', value: 'short', message: 'Enter a 64-character device fingerprint' },
-  { field: 'ip_prefix', value: '10.0.0.0', message: 'Enter a valid IPv4 or IPv6 subnet' },
+  {
+    field: 'fingerprint',
+    value: 'short',
+    message: 'Enter a 64-character device fingerprint',
+  },
+  {
+    field: 'ip_prefix',
+    value: '10.0.0.0',
+    message: 'Enter a valid IPv4 or IPv6 subnet',
+  },
   { field: 'user_agent', value: '', message: 'Enter a value' },
 ])(
   'a $field condition with "$value" cannot be saved',
@@ -186,7 +199,12 @@ test.each([
 
 test('a subnet without a prefix length cannot be saved', () => {
   const rule = emailRule('ip-rule')
-  rule.when = { kind: 'compare', field: 'ip', op: 'in_cidr', value: '192.0.2.0' }
+  rule.when = {
+    kind: 'compare',
+    field: 'ip',
+    op: 'in_cidr',
+    value: '192.0.2.0',
+  }
   loadRuleWorkspace(workspace, documentWith([rule]))
   expect(() => readRuleWorkspace(workspace, i18next.t)).toThrow(
     'Enter a valid IPv4 or IPv6 subnet'
@@ -219,7 +237,9 @@ test('a fifth action cannot be saved', () => {
   const rule = emailRule('actions-rule')
   rule.actions = [1, 2, 3, 4].map((score) => ({ kind: 'score', score }))
   addRules([rule])
-  expect(readRuleWorkspace(workspace, i18next.t).rules[0].actions).toHaveLength(4)
+  expect(readRuleWorkspace(workspace, i18next.t).rules[0].actions).toHaveLength(
+    4
+  )
   const last = workspace.getBlocksByType('rule_score')[3]
   const extra = workspace.newBlock('rule_score')
   extra.setFieldValue(5, 'SCORE')

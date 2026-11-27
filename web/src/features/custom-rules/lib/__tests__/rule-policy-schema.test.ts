@@ -34,7 +34,9 @@ const policy = (rules: Rule[]): RulePolicy => ({
   rules,
 })
 
-const leaf = (condition: Partial<Extract<Condition, { kind: 'compare' }>> = {}): Condition => ({
+const leaf = (
+  condition: Partial<Extract<Condition, { kind: 'compare' }>> = {}
+): Condition => ({
   kind: 'compare',
   field: 'email_domain',
   op: 'eq',
@@ -49,127 +51,215 @@ const invalidCases: {
   name: string
   policy: RulePolicy
   path: string
-  message: RegExp
+  messageKey: string
 }[] = [
   {
     name: 'an unknown rule property',
-    policy: policy([{ ...customRuleTemplate('email', 'rule', 'Rule'), script: 'x' } as Rule]),
+    policy: policy([
+      { ...customRuleTemplate('email', 'rule', 'Rule'), script: 'x' } as Rule,
+    ]),
     path: 'rules[0]',
-    message: /Unrecognized key/,
+    messageKey: 'Unrecognized property in the rule configuration.',
   },
   {
     name: 'an unknown field',
-    policy: policy([{ ...customRuleTemplate('email', 'rule', 'Rule'), when: leaf({ field: 'password' as never }) }]),
+    policy: policy([
+      {
+        ...customRuleTemplate('email', 'rule', 'Rule'),
+        when: leaf({ field: 'password' as never }),
+      },
+    ]),
     path: 'rules[0].when.field',
-    message: /invalid/i,
+    messageKey: 'Unknown condition field.',
   },
   {
     name: 'an operator the field does not support',
-    policy: policy([{ ...customRuleTemplate('email', 'rule', 'Rule'), when: leaf({ field: 'fingerprint', op: 'contains', value: 'abc' }) }]),
+    policy: policy([
+      {
+        ...customRuleTemplate('email', 'rule', 'Rule'),
+        when: leaf({ field: 'fingerprint', op: 'contains', value: 'abc' }),
+      },
+    ]),
     path: 'rules[0].when',
-    message: /operator "contains" is not supported for field "fingerprint"/,
+    messageKey: 'This operator is not supported for the selected field.',
   },
   {
     name: 'an all group with one condition',
-    policy: policy([{ ...customRuleTemplate('email', 'rule', 'Rule'), when: { kind: 'all', children: [leaf()] } }]),
+    policy: policy([
+      {
+        ...customRuleTemplate('email', 'rule', 'Rule'),
+        when: { kind: 'all', children: [leaf()] },
+      },
+    ]),
     path: 'rules[0].when',
-    message: /"all" needs exactly 2 conditions/,
+    messageKey: '"All conditions" and "Any condition" require two conditions.',
   },
   {
     name: 'a not group with two conditions',
-    policy: policy([{ ...customRuleTemplate('email', 'rule', 'Rule'), when: { kind: 'not', children: [leaf(), leaf()] } }]),
+    policy: policy([
+      {
+        ...customRuleTemplate('email', 'rule', 'Rule'),
+        when: { kind: 'not', children: [leaf(), leaf()] },
+      },
+    ]),
     path: 'rules[0].when',
-    message: /"not" needs exactly 1 condition/,
+    messageKey: '"Not" requires one condition.',
   },
   {
     name: 'six levels of nesting',
-    policy: policy([{ ...customRuleTemplate('email', 'rule', 'Rule'), when: nestedNot(6) }]),
+    policy: policy([
+      { ...customRuleTemplate('email', 'rule', 'Rule'), when: nestedNot(6) },
+    ]),
     path: 'rules[0].when',
-    message: new RegExp(`nested at most ${RULE_POLICY_LIMITS.maxDepth} levels`),
+    messageKey: 'Conditions may be nested at most five levels.',
   },
   {
     name: 'a challenge on an OAuth rule',
-    policy: policy([{ ...customRuleTemplate('email', 'rule', 'Rule'), scope: 'oauth_register', actions: [{ kind: 'challenge' }] }]),
+    policy: policy([
+      {
+        ...customRuleTemplate('email', 'rule', 'Rule'),
+        scope: 'oauth_register',
+        actions: [{ kind: 'challenge' }],
+      },
+    ]),
     path: 'rules[0].actions[0]',
-    message: /OAuth registration does not support "challenge"/,
+    messageKey: 'OAuth registration does not support "challenge".',
   },
   {
     name: 'the honeypot field on an OAuth rule',
-    policy: policy([{ ...customRuleTemplate('email', 'rule', 'Rule'), scope: 'oauth_register', when: leaf({ field: 'honeypot_filled', value: true }) }]),
+    policy: policy([
+      {
+        ...customRuleTemplate('email', 'rule', 'Rule'),
+        scope: 'oauth_register',
+        when: leaf({ field: 'honeypot_filled', value: true }),
+      },
+    ]),
     path: 'rules[0].when',
-    message: /unavailable for the "oauth_register" event/,
+    messageKey: 'This field is not available for the selected event.',
   },
   {
     name: 'the verification age outside registration',
-    policy: policy([{ ...customRuleTemplate('email', 'rule', 'Rule'), scope: 'verification', when: leaf({ field: 'verification_age_seconds', op: 'lt', value: 5 }) }]),
+    policy: policy([
+      {
+        ...customRuleTemplate('email', 'rule', 'Rule'),
+        scope: 'verification',
+        when: leaf({ field: 'verification_age_seconds', op: 'lt', value: 5 }),
+      },
+    ]),
     path: 'rules[0].when',
-    message: /unavailable for the "verification" event/,
+    messageKey: 'This field is not available for the selected event.',
   },
   {
     name: 'reject combined with another action',
-    policy: policy([{ ...customRuleTemplate('email', 'rule', 'Rule'), actions: [{ kind: 'reject' }, { kind: 'score', score: 3 }] }]),
+    policy: policy([
+      {
+        ...customRuleTemplate('email', 'rule', 'Rule'),
+        actions: [{ kind: 'reject' }, { kind: 'score', score: 3 }],
+      },
+    ]),
     path: 'rules[0].actions',
-    message: /"reject" must be the only action/,
+    messageKey: '"Reject request" must be the only action.',
   },
   {
     name: 'five actions',
-    policy: policy([{ ...customRuleTemplate('email', 'rule', 'Rule'), actions: [{ kind: 'score', score: 1 }, { kind: 'score', score: 2 }, { kind: 'score', score: 3 }, { kind: 'score', score: 4 }, { kind: 'score', score: 5 }] }]),
+    policy: policy([
+      {
+        ...customRuleTemplate('email', 'rule', 'Rule'),
+        actions: [
+          { kind: 'score', score: 1 },
+          { kind: 'score', score: 2 },
+          { kind: 'score', score: 3 },
+          { kind: 'score', score: 4 },
+          { kind: 'score', score: 5 },
+        ],
+      },
+    ]),
     path: 'rules[0].actions',
-    message: new RegExp(`at most ${RULE_POLICY_LIMITS.maxActions} actions`),
+    messageKey: 'Use at most four actions per rule.',
   },
   {
     name: 'two score actions',
-    policy: policy([{ ...customRuleTemplate('email', 'rule', 'Rule'), actions: [{ kind: 'score', score: 1 }, { kind: 'score', score: 2 }] }]),
+    policy: policy([
+      {
+        ...customRuleTemplate('email', 'rule', 'Rule'),
+        actions: [
+          { kind: 'score', score: 1 },
+          { kind: 'score', score: 2 },
+        ],
+      },
+    ]),
     path: 'rules[0].actions[1]',
-    message: /duplicate action "score"/,
+    messageKey: 'Actions within a rule must be unique.',
   },
   {
     name: 'a duplicate rule id',
-    policy: policy([customRuleTemplate('email', 'rule', 'First'), customRuleTemplate('device', 'rule', 'Second')]),
+    policy: policy([
+      customRuleTemplate('email', 'rule', 'First'),
+      customRuleTemplate('device', 'rule', 'Second'),
+    ]),
     path: 'rules[1].id',
-    message: /duplicate rule id "rule"/,
+    messageKey: 'Rule ids must be unique.',
   },
   {
     name: 'an id with uppercase letters',
     policy: policy([customRuleTemplate('email', 'Rule', 'Rule')]),
     path: 'rules[0].id',
-    message: /lowercase letters/,
+    messageKey: 'Invalid rule id.',
   },
   {
     name: 'a blank name',
     policy: policy([customRuleTemplate('email', 'rule', '   ')]),
     path: 'rules[0].name',
-    message: /enter a rule name/,
+    messageKey: 'Enter a rule name.',
   },
   {
     name: 'a string where a boolean is expected',
-    policy: policy([{ ...customRuleTemplate('email', 'rule', 'Rule'), when: leaf({ field: 'device_seen', value: 'yes' }) }]),
+    policy: policy([
+      {
+        ...customRuleTemplate('email', 'rule', 'Rule'),
+        when: leaf({ field: 'device_seen', value: 'yes' }),
+      },
+    ]),
     path: 'rules[0].when',
-    message: /expected true or false/,
+    messageKey: 'Expected true or false.',
   },
   {
     name: 'a negative count',
-    policy: policy([{ ...customRuleTemplate('email', 'rule', 'Rule'), when: leaf({ field: 'builtin_score', op: 'gte', value: -1 }) }]),
+    policy: policy([
+      {
+        ...customRuleTemplate('email', 'rule', 'Rule'),
+        when: leaf({ field: 'builtin_score', op: 'gte', value: -1 }),
+      },
+    ]),
     path: 'rules[0].when',
-    message: /expected a non-negative integer/,
+    messageKey: 'Expected a non-negative integer.',
   },
   {
     name: 'text longer than the byte limit',
-    policy: policy([{ ...customRuleTemplate('email', 'rule', 'Rule'), when: leaf({ op: 'contains', value: 'é'.repeat(200) }) }]),
+    policy: policy([
+      {
+        ...customRuleTemplate('email', 'rule', 'Rule'),
+        when: leaf({ op: 'contains', value: 'é'.repeat(200) }),
+      },
+    ]),
     path: 'rules[0].when',
-    message: new RegExp(`1 to ${RULE_POLICY_LIMITS.maxTextBytes} bytes`),
+    messageKey: 'Condition text may be 1 to 256 bytes long.',
   },
   {
     name: 'fifty-one rules',
-    policy: policy(Array.from({ length: RULE_POLICY_LIMITS.maxRules + 1 }, (_, index) => customRuleTemplate('email', `rule-${index}`, `Rule ${index}`))),
+    policy: policy(
+      Array.from({ length: RULE_POLICY_LIMITS.maxRules + 1 }, (_, index) =>
+        customRuleTemplate('email', `rule-${index}`, `Rule ${index}`)
+      )
+    ),
     path: 'rules',
-    message: new RegExp(`at most ${RULE_POLICY_LIMITS.maxRules} rules`),
+    messageKey: 'A maximum of 50 rules is supported.',
   },
   {
     name: 'an unsupported version',
     policy: { ...policy([]), version: 2 as never },
     path: 'version',
-    message: /invalid/i,
+    messageKey: 'Unsupported rule version.',
   },
 ]
 
@@ -184,16 +274,22 @@ test('a formatted policy parses back unchanged', () => {
 
 test('invalid JSON reports a syntax issue without a path', () => {
   const result = parseRulePolicy('{')
-  expect('issue' in result).toBe(true)
-  expect(result).toMatchObject({ issue: { path: '', message: expect.any(String) } })
+  expect(result).toEqual({
+    issue: { path: '', messageKey: 'Invalid JSON' },
+  })
 })
 
-test.each(invalidCases)('$name is reported at its location', ({ policy: invalid, path, message }) => {
-  const result = parseRulePolicy(JSON.stringify(invalid))
-  expect(result).toMatchObject({ issue: { path, message } })
-})
+test.each(invalidCases)(
+  '$name is reported at its location',
+  ({ policy: invalid, path, messageKey }) => {
+    const result = parseRulePolicy(JSON.stringify(invalid))
+    expect(result).toEqual({ issue: { path, messageKey } })
+  }
+)
 
 test('five levels of nesting stay within the limit', () => {
-  const source = policy([{ ...customRuleTemplate('email', 'rule', 'Rule'), when: nestedNot(5) }])
+  const source = policy([
+    { ...customRuleTemplate('email', 'rule', 'Rule'), when: nestedNot(5) },
+  ])
   expect(parseRulePolicy(JSON.stringify(source))).toEqual({ policy: source })
 })

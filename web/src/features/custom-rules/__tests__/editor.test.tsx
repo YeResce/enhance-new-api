@@ -1,3 +1,18 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from '@tanstack/react-router'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,21 +32,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import * as Blockly from 'blockly/core'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRouter,
-  RouterProvider,
-} from '@tanstack/react-router'
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
@@ -313,7 +313,9 @@ test('saving keeps the canvas instead of rebuilding it', async () => {
 test('adding a template keeps the test parameters', async () => {
   const user = userEvent.setup()
   await renderRules()
-  await user.click(screen.getByRole('button', { name: 'Simulation parameters' }))
+  await user.click(
+    screen.getByRole('button', { name: 'Simulation parameters' })
+  )
   const address = screen.getByRole('textbox', { name: 'IP address' })
   await user.clear(address)
   await user.type(address, '198.51.100.7')
@@ -404,7 +406,9 @@ test('the code view shows the rules as JSON and applies edits back to the blocks
   await user.click(screen.getByRole('button', { name: 'Switch to Visual' }))
   const dialog = await screen.findByRole('alertdialog')
   expect(dialog).toHaveTextContent('Switch to blocks and replace the canvas?')
-  await user.click(within(dialog).getByRole('button', { name: 'Switch to Visual' }))
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Switch to Visual' })
+  )
   await screen.findByRole('region', { name: 'Rule blocks workspace' })
   await screen.findByText(/Email domain = example.invalid/)
   expect(screen.getByRole('combobox', { name: 'Mode' })).toHaveTextContent(
@@ -420,7 +424,9 @@ test('invalid code keeps the editor in code mode and blocks saving', async () =>
   const editor = await screen.findByRole('textbox', { name: 'Rule code' })
   fireEvent.input(editor, { target: { value: '{"rules": ' } })
   expect(await screen.findByRole('alert')).toHaveTextContent('Invalid JSON')
-  expect(screen.getByRole('button', { name: 'Switch to Visual' })).toBeDisabled()
+  expect(
+    screen.getByRole('button', { name: 'Switch to Visual' })
+  ).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
 })
 
@@ -437,7 +443,9 @@ test('a rule the server would reject is reported at its location in the code', a
   }
   policy.rules[0].scope = 'oauth_register'
   policy.rules[0].actions = [{ kind: 'challenge' }]
-  fireEvent.input(editor, { target: { value: JSON.stringify(policy, null, 2) } })
+  fireEvent.input(editor, {
+    target: { value: JSON.stringify(policy, null, 2) },
+  })
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Invalid rule code at rules[0].actions[0]'
   )

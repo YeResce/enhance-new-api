@@ -382,8 +382,7 @@ function readCondition(
     }
   }
   if (block.type === 'rule_text' || block.type === 'rule_ip') {
-    const field =
-      block.type === 'rule_ip' ? 'ip' : block.getFieldValue('FIELD')
+    const field = block.type === 'rule_ip' ? 'ip' : block.getFieldValue('FIELD')
     // These fields only support equality; the block snaps back on its next
     // change event, which may not have fired yet.
     const op = (

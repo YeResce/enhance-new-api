@@ -20,6 +20,10 @@ For commercial licensing, please contact support@quantumnous.com
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
   'Custom rules',
+  // Custom rules template names are selected through a constant map.
+  'Repeated device invitation check',
+  'Block an email domain',
+  'Verify script clients',
   'Registration protection',
   'Invitation rewards',
   'Generic / Gemini',

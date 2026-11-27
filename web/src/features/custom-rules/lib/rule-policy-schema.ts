@@ -31,7 +31,8 @@ export type RulePolicy = RuleDocument['policy']
 export interface RulePolicyIssue {
   /** Location inside the policy, for example `rules[0].when.children[1].op`. */
   path: string
-  message: string
+  /** i18n key describing the problem; render it through `t()`. */
+  messageKey: string
 }
 export type RulePolicyParseResult =
   | { policy: RulePolicy }
@@ -94,10 +95,7 @@ const NUMBER_OPERATORS: readonly Operator[] = [
 ]
 
 /** Operators each field accepts, mirroring the server field registry. */
-export const FIELD_OPERATORS: Record<
-  FieldName,
-  readonly Operator[]
-> = {
+export const FIELD_OPERATORS: Record<FieldName, readonly Operator[]> = {
   ip: ['eq', 'in_cidr'],
   ip_prefix: ['eq'],
   user_agent: TEXT_OPERATORS,
@@ -119,7 +117,7 @@ export const isNumericField = (field: FieldName): boolean =>
 
 interface SchemaIssue {
   path: (string | number)[]
-  message: string
+  messageKey: string
 }
 
 const textEncoder = new TextEncoder()
@@ -129,31 +127,31 @@ function leafIssue(
   scope: Scope
 ): string | null {
   if (!FIELD_OPERATORS[condition.field].includes(condition.op)) {
-    return `operator "${condition.op}" is not supported for field "${condition.field}"`
+    return 'This operator is not supported for the selected field.'
   }
   if (
     (condition.field === 'verification_age_seconds' && scope !== 'register') ||
     (condition.field === 'honeypot_filled' && scope === 'oauth_register')
   ) {
-    return `field "${condition.field}" is unavailable for the "${scope}" event`
+    return 'This field is not available for the selected event.'
   }
   const value = condition.value
   if (isBooleanField(condition.field)) {
-    return typeof value === 'boolean' ? null : 'expected true or false'
+    return typeof value === 'boolean' ? null : 'Expected true or false.'
   }
   if (isNumericField(condition.field)) {
     return typeof value === 'number' &&
       Number.isSafeInteger(value) &&
       value >= 0
       ? null
-      : 'expected a non-negative integer'
+      : 'Expected a non-negative integer.'
   }
-  if (typeof value !== 'string') return 'expected text'
+  if (typeof value !== 'string') return 'Invalid condition value.'
   if (
     value.length === 0 ||
     textEncoder.encode(value).length > RULE_POLICY_LIMITS.maxTextBytes
   ) {
-    return `expected 1 to ${RULE_POLICY_LIMITS.maxTextBytes} bytes of text`
+    return 'Condition text may be 1 to 256 bytes long.'
   }
   return null
 }
@@ -165,22 +163,27 @@ function conditionIssues(
 ): SchemaIssue[] {
   if (condition.kind === 'compare') {
     const issue = leafIssue(condition, scope)
-    return issue ? [{ path, message: issue }] : []
+    return issue ? [{ path, messageKey: issue }] : []
   }
   const issues: SchemaIssue[] = []
-  const expected = condition.kind === 'not' ? 1 : 2
-  if (condition.children.length !== expected) {
+  if (condition.kind === 'not' && condition.children.length !== 1) {
     issues.push({
       path,
-      message: `"${condition.kind}" needs exactly ${expected} condition${
-        expected === 1 ? '' : 's'
-      }`,
+      messageKey: '"Not" requires one condition.',
+    })
+  }
+  if (
+    (condition.kind === 'all' || condition.kind === 'any') &&
+    condition.children.length !== 2
+  ) {
+    issues.push({
+      path,
+      messageKey:
+        '"All conditions" and "Any condition" require two conditions.',
     })
   }
   condition.children.forEach((child, index) => {
-    issues.push(
-      ...conditionIssues(child, scope, [...path, 'children', index])
-    )
+    issues.push(...conditionIssues(child, scope, [...path, 'children', index]))
   })
   return issues
 }
@@ -201,7 +204,7 @@ function treeSize(condition: Condition, depth: number) {
 
 function actionIssues(action: Rule['actions'][number], scope: Scope) {
   if (action.kind === 'challenge' && scope === 'oauth_register') {
-    return 'OAuth registration does not support "challenge"'
+    return 'OAuth registration does not support "challenge".'
   }
   return null
 }
@@ -212,20 +215,23 @@ function ruleIssues(rule: Rule): SchemaIssue[] {
   if (size.tooDeep) {
     issues.push({
       path: ['when'],
-      message: `conditions may be nested at most ${RULE_POLICY_LIMITS.maxDepth} levels`,
+      messageKey: 'Conditions may be nested at most five levels.',
     })
   }
   if (size.nodes > RULE_POLICY_LIMITS.maxConditionNodes) {
     issues.push({
       path: ['when'],
-      message: `a rule may use at most ${RULE_POLICY_LIMITS.maxConditionNodes} condition blocks`,
+      messageKey: 'A rule may use at most 32 condition blocks.',
     })
   }
   issues.push(...conditionIssues(rule.when, rule.scope, ['when']))
-  if (rule.actions.some((action) => action.kind === 'reject') && rule.actions.length > 1) {
+  if (
+    rule.actions.some((action) => action.kind === 'reject') &&
+    rule.actions.length > 1
+  ) {
     issues.push({
       path: ['actions'],
-      message: '"reject" must be the only action',
+      messageKey: '"Reject request" must be the only action.',
     })
   }
   const kinds = new Set<string>()
@@ -233,104 +239,142 @@ function ruleIssues(rule: Rule): SchemaIssue[] {
     if (kinds.has(action.kind)) {
       issues.push({
         path: ['actions', index],
-        message: `duplicate action "${action.kind}"`,
+        messageKey: 'Actions within a rule must be unique.',
       })
     }
     kinds.add(action.kind)
     const issue = actionIssues(action, rule.scope)
-    if (issue) issues.push({ path: ['actions', index], message: issue })
+    if (issue) issues.push({ path: ['actions', index], messageKey: issue })
   })
   return issues
 }
 
-const conditionSchema: z.ZodType<Condition> = z.discriminatedUnion('kind', [
-  z.strictObject({
-    kind: z.literal('compare'),
-    field: z.enum(FIELD_NAMES),
-    op: z.enum([
-      ...TEXT_OPERATORS,
-      ...NUMBER_OPERATORS,
-      'in_cidr',
-    ]),
-    value: z.union([z.string(), z.number(), z.boolean()]),
-  }),
-  z.strictObject({
-    kind: z.enum(['all', 'any', 'not']),
-    children: z.array(z.lazy(() => conditionSchema)),
-  }),
-])
+const conditionSchema: z.ZodType<Condition> = z.discriminatedUnion(
+  'kind',
+  [
+    z.strictObject(
+      {
+        kind: z.literal('compare'),
+        field: z.enum(FIELD_NAMES, 'Unknown condition field.'),
+        op: z.enum(
+          [...TEXT_OPERATORS, ...NUMBER_OPERATORS, 'in_cidr'],
+          'Unsupported operator.'
+        ),
+        value: z.union(
+          [z.string(), z.number(), z.boolean()],
+          'Invalid condition value.'
+        ),
+      },
+      'Unrecognized property in the rule configuration.'
+    ),
+    z.strictObject(
+      {
+        kind: z.enum(['all', 'any', 'not'], 'Unknown condition block.'),
+        children: z.array(
+          z.lazy(() => conditionSchema),
+          'Invalid condition group.'
+        ),
+      },
+      'Unrecognized property in the rule configuration.'
+    ),
+  ],
+  'Unknown condition block.'
+)
 
 const actionSchema: z.ZodType<Rule['actions'][number]> = z.discriminatedUnion(
   'kind',
   [
-    z.strictObject({
-      kind: z.enum(['reject', 'challenge', 'deny_invitation']),
-      score: z.literal(0).optional(),
-    }),
-    z.strictObject({
-      kind: z.literal('score'),
-      score: z
-        .number()
-        .int()
-        .min(1)
-        .max(RULE_POLICY_LIMITS.maxScore),
-    }),
-  ]
+    z.strictObject(
+      {
+        kind: z.enum(
+          ['reject', 'challenge', 'deny_invitation'],
+          'Invalid action.'
+        ),
+        score: z.literal(0, 'Invalid action.').optional(),
+      },
+      'Unrecognized property in the rule configuration.'
+    ),
+    z.strictObject(
+      {
+        kind: z.literal('score', 'Invalid action.'),
+        score: z
+          .number('Risk points must be between 1 and 100.')
+          .int('Risk points must be between 1 and 100.')
+          .min(1, 'Risk points must be between 1 and 100.')
+          .max(
+            RULE_POLICY_LIMITS.maxScore,
+            'Risk points must be between 1 and 100.'
+          ),
+      },
+      'Unrecognized property in the rule configuration.'
+    ),
+  ],
+  'Invalid action.'
 )
 
 const ruleSchema = z
-  .strictObject({
-    id: z
-      .string()
-      .regex(
-        /^[a-z0-9_-]+$/,
-        'rule id may only use lowercase letters, digits, "_" or "-"'
-      )
-      .min(1)
-      .max(RULE_POLICY_LIMITS.maxIdLength),
-    name: z
-      .string()
-      .refine(
-        (name) => name.trim().length > 0,
-        'enter a rule name'
-      )
-      .refine(
-        (name) => [...name].length <= RULE_POLICY_LIMITS.maxNameLength,
-        `a rule name may contain at most ${RULE_POLICY_LIMITS.maxNameLength} characters`
+  .strictObject(
+    {
+      id: z
+        .string('Invalid rule id.')
+        .regex(/^[a-z0-9_-]+$/, 'Invalid rule id.')
+        .min(1, 'Invalid rule id.')
+        .max(RULE_POLICY_LIMITS.maxIdLength, 'Invalid rule id.'),
+      name: z
+        .string('Enter a rule name.')
+        .refine((name) => name.trim().length > 0, 'Enter a rule name.')
+        .refine(
+          (name) => [...name].length <= RULE_POLICY_LIMITS.maxNameLength,
+          'A rule name may contain at most 80 characters.'
+        ),
+      enabled: z.boolean('Expected true or false.'),
+      scope: z.enum(
+        ['register', 'verification', 'oauth_register'],
+        'Invalid event.'
       ),
-    enabled: z.boolean(),
-    scope: z.enum(['register', 'verification', 'oauth_register']),
-    when: conditionSchema,
-    actions: z
-      .array(actionSchema)
-      .min(1, 'connect at least one action to every event')
-      .max(
-        RULE_POLICY_LIMITS.maxActions,
-        `use at most ${RULE_POLICY_LIMITS.maxActions} actions per rule`
-      ),
-  })
+      when: conditionSchema,
+      actions: z
+        .array(actionSchema, 'Invalid action.')
+        .min(1, 'Connect at least one action to every event.')
+        .max(
+          RULE_POLICY_LIMITS.maxActions,
+          'Use at most four actions per rule.'
+        ),
+    },
+    'Unrecognized property in the rule configuration.'
+  )
   .superRefine((rule, ctx) => {
     for (const issue of ruleIssues(rule)) {
-      ctx.addIssue({ code: 'custom', message: issue.message, path: issue.path })
+      ctx.addIssue({
+        code: 'custom',
+        message: issue.messageKey,
+        path: issue.path,
+      })
     }
   })
 
 const rulePolicySchema: z.ZodType<RulePolicy> = z
-  .strictObject({
-    version: z.literal(1),
-    enabled: z.boolean(),
-    mode: z.enum(['monitor', 'enforce']),
-    rules: z
-      .array(ruleSchema)
-      .max(RULE_POLICY_LIMITS.maxRules, `at most ${RULE_POLICY_LIMITS.maxRules} rules are supported`),
-  })
+  .strictObject(
+    {
+      version: z.literal(1, 'Unsupported rule version.'),
+      enabled: z.boolean('Expected true or false.'),
+      mode: z.enum(['monitor', 'enforce'], 'Invalid mode.'),
+      rules: z
+        .array(ruleSchema, 'Invalid rule.')
+        .max(
+          RULE_POLICY_LIMITS.maxRules,
+          'A maximum of 50 rules is supported.'
+        ),
+    },
+    'Unrecognized property in the rule configuration.'
+  )
   .superRefine((policy, ctx) => {
     const seen = new Set<string>()
     policy.rules.forEach((rule, index) => {
       if (seen.has(rule.id)) {
         ctx.addIssue({
           code: 'custom',
-          message: `duplicate rule id "${rule.id}"`,
+          message: 'Rule ids must be unique.',
           path: ['rules', index, 'id'],
         })
       }
@@ -354,13 +398,8 @@ export function parseRulePolicy(text: string): RulePolicyParseResult {
   let json: unknown
   try {
     json = JSON.parse(text)
-  } catch (error) {
-    return {
-      issue: {
-        path: '',
-        message: error instanceof Error ? error.message : String(error),
-      },
-    }
+  } catch {
+    return { issue: { path: '', messageKey: 'Invalid JSON' } }
   }
   const result = rulePolicySchema.safeParse(json)
   if (result.success) return { policy: result.data }
@@ -368,7 +407,7 @@ export function parseRulePolicy(text: string): RulePolicyParseResult {
   return {
     issue: {
       path: formatIssuePath(issue.path),
-      message: issue.message,
+      messageKey: issue.message,
     },
   }
 }
