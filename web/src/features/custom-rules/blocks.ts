@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import * as Blockly from 'blockly/core'
 import type { TFunction } from 'i18next'
 
+import { RULE_POLICY_LIMITS } from './lib/rule-policy-schema'
 import type {
   Action,
   Condition,
@@ -26,9 +27,35 @@ import type {
   Operator,
   Rule,
   RuleDocument,
+  RuleSet,
   Scope,
-  WorkspaceDraft,
 } from './types'
+
+const FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/i
+const SUBNET_PATTERN = /^((?:\d{1,3}\.){3}\d{1,3}|[0-9a-f:]+)\/\d{1,3}$/i
+
+/**
+ * Rules only run against canonical server values, so text that can never match
+ * is reported in the block instead of being saved as a silent no-op.
+ */
+function valueIssue(
+  field: string,
+  op: string,
+  value: string,
+  t: TFunction
+): string | null {
+  if (!value) return t('Enter a value')
+  if (field === 'fingerprint' && !FINGERPRINT_PATTERN.test(value)) {
+    return t('Enter a 64-character device fingerprint')
+  }
+  if (
+    (field === 'ip_prefix' || (field === 'ip' && op === 'in_cidr')) &&
+    !SUBNET_PATTERN.test(value)
+  ) {
+    return t('Enter a valid IPv4 or IPv6 subnet')
+  }
+  return null
+}
 
 export function defineRuleBlocks(t: TFunction) {
   for (const type of [
@@ -157,23 +184,6 @@ export function defineRuleBlocks(t: TFunction) {
       colour: 125,
     },
     {
-      type: 'rule_ip',
-      message0: t('IP address %1 %2'),
-      args0: [
-        {
-          type: 'field_dropdown',
-          name: 'OP',
-          options: [
-            [t('Belongs to subnet'), 'in_cidr'],
-            [t('Equals'), 'eq'],
-          ],
-        },
-        { type: 'field_input', name: 'VALUE', text: '192.0.2.0/24' },
-      ],
-      output: 'Boolean',
-      colour: 125,
-    },
-    {
       type: 'rule_reject',
       message0: t('Reject request'),
       previousStatement: 'RuleAction',
@@ -248,6 +258,41 @@ export function defineRuleBlocks(t: TFunction) {
         ) {
           this.setFieldValue('eq', 'OP')
         }
+        this.setWarningText(
+          valueIssue(
+            field,
+            this.getFieldValue('OP'),
+            String(this.getFieldValue('VALUE')),
+            t
+          ),
+          'value'
+        )
+      })
+    },
+  }
+  Blockly.Blocks.rule_ip = {
+    init(this: Blockly.Block) {
+      this.appendDummyInput()
+        .appendField(
+          new Blockly.FieldDropdown([
+            [t('Belongs to subnet'), 'in_cidr'],
+            [t('Equals'), 'eq'],
+          ]),
+          'OP'
+        )
+        .appendField(new Blockly.FieldTextInput('192.0.2.0/24'), 'VALUE')
+      this.setOutput(true, 'Boolean')
+      this.setColour(125)
+      this.setOnChange(() => {
+        this.setWarningText(
+          valueIssue(
+            'ip',
+            this.getFieldValue('OP'),
+            String(this.getFieldValue('VALUE')),
+            t
+          ),
+          'value'
+        )
       })
     },
   }
@@ -300,7 +345,7 @@ function readCondition(
   depth: number,
   t: TFunction
 ): Condition {
-  if (!block || depth > 5) {
+  if (!block || depth > RULE_POLICY_LIMITS.maxDepth) {
     throw new Error(
       t('Connect all conditions; nesting is limited to five levels.')
     )
@@ -337,15 +382,19 @@ function readCondition(
     }
   }
   if (block.type === 'rule_text' || block.type === 'rule_ip') {
-    return {
-      kind: 'compare',
-      field:
-        block.type === 'rule_ip'
-          ? 'ip'
-          : (block.getFieldValue('FIELD') as FieldName),
-      op: block.getFieldValue('OP') as Operator,
-      value: String(block.getFieldValue('VALUE')),
-    }
+    const field =
+      block.type === 'rule_ip' ? 'ip' : block.getFieldValue('FIELD')
+    // These fields only support equality; the block snaps back on its next
+    // change event, which may not have fired yet.
+    const op = (
+      field === 'fingerprint' || field === 'ip_prefix'
+        ? 'eq'
+        : block.getFieldValue('OP')
+    ) as Operator
+    const value = String(block.getFieldValue('VALUE'))
+    const issue = valueIssue(field, op, value, t)
+    if (issue) throw new Error(issue)
+    return { kind: 'compare', field: field as FieldName, op, value }
   }
   throw new Error(t('Unsupported block'))
 }
@@ -353,17 +402,17 @@ function readCondition(
 export function readRuleWorkspace(
   workspace: Blockly.Workspace,
   t: TFunction
-): WorkspaceDraft {
+): RuleSet {
   const roots = workspace.getTopBlocks(true)
   if (roots.some((block) => block.type !== 'rule_event')) {
     throw new Error(t('Attach loose blocks before saving.'))
   }
-  if (roots.length > 50) {
+  if (roots.length > RULE_POLICY_LIMITS.maxRules) {
     throw new Error(t('A maximum of 50 rules is supported.'))
   }
   const seen = new Set<string>()
   const rules: Rule[] = [],
-    layout: RuleDocument['layout'] = {}
+    layout: RuleSet['layout'] = {}
   for (const root of roots) {
     let id = root.data
     if (!id || seen.has(id)) {
@@ -377,7 +426,7 @@ export function readRuleWorkspace(
     const actions: Action[] = []
     let action = root.getInputTargetBlock('DO')
     while (action) {
-      if (actions.length >= 4) {
+      if (actions.length >= RULE_POLICY_LIMITS.maxActions) {
         throw new Error(t('Use at most four actions per rule.'))
       }
       if (action.type === 'rule_reject') actions.push({ kind: 'reject' })
@@ -460,6 +509,57 @@ function conditionBlock(
   return block
 }
 
+/** Builds the blocks of one rule and places its event block. */
+export function appendRuleBlock(
+  workspace: Blockly.Workspace,
+  rule: Rule,
+  position: { x: number; y: number }
+) {
+  const root = newRuleBlock(workspace, 'rule_event')
+  root.data = rule.id
+  root.setFieldValue(rule.name, 'NAME')
+  root.setFieldValue(rule.scope, 'SCOPE')
+  root.setFieldValue(rule.enabled ? 'TRUE' : 'FALSE', 'ENABLED')
+  const when = conditionBlock(workspace, rule.when)
+  if (when.outputConnection) {
+    root.getInput('WHEN')?.connection?.connect(when.outputConnection)
+  }
+  let connection = root.getInput('DO')?.connection
+  for (const action of rule.actions) {
+    let type = 'rule_action'
+    if (action.kind === 'reject') type = 'rule_reject'
+    else if (action.kind === 'score') type = 'rule_score'
+    const block = newRuleBlock(workspace, type)
+    if (action.kind === 'score') block.setFieldValue(action.score, 'SCORE')
+    else if (action.kind !== 'reject') {
+      block.setFieldValue(action.kind, 'ACTION')
+    }
+    if (block.previousConnection) {
+      connection?.connect(block.previousConnection)
+    }
+    connection = block.nextConnection
+  }
+  root.moveBy(position.x, position.y)
+}
+
+/** A rule without a saved position is stacked below the existing ones. */
+export function nextRulePosition(workspace: Blockly.Workspace) {
+  const tops = workspace.getTopBlocks(true)
+  if (tops.length === 0) return { x: 30, y: 30 }
+  const bottom = tops.reduce(
+    (lowest, block) =>
+      Math.max(
+        lowest,
+        block.getRelativeToSurfaceXY().y +
+          (block instanceof Blockly.BlockSvg
+            ? block.getHeightWidth().height
+            : 0)
+      ),
+    0
+  )
+  return { x: 30, y: bottom + 60 }
+}
+
 export function loadRuleWorkspace(
   workspace: Blockly.Workspace,
   document: RuleDocument
@@ -467,37 +567,16 @@ export function loadRuleWorkspace(
   Blockly.Events.disable()
   try {
     workspace.clear()
-    for (const [index, rule] of document.policy.rules.entries()) {
-      const root = newRuleBlock(workspace, 'rule_event')
-      root.data = rule.id
-      root.setFieldValue(rule.name, 'NAME')
-      root.setFieldValue(rule.scope, 'SCOPE')
-      root.setFieldValue(rule.enabled ? 'TRUE' : 'FALSE', 'ENABLED')
-      const when = conditionBlock(workspace, rule.when)
-      if (when.outputConnection) {
-        root.getInput('WHEN')?.connection?.connect(when.outputConnection)
-      }
-      let connection = root.getInput('DO')?.connection
-      for (const action of rule.actions) {
-        let type = 'rule_action'
-        if (action.kind === 'reject') type = 'rule_reject'
-        else if (action.kind === 'score') type = 'rule_score'
-        const block = newRuleBlock(workspace, type)
-        if (action.kind === 'score') block.setFieldValue(action.score, 'SCORE')
-        else if (action.kind !== 'reject') {
-          block.setFieldValue(action.kind, 'ACTION')
+    document.policy.rules.forEach((rule, index) => {
+      appendRuleBlock(
+        workspace,
+        rule,
+        document.layout[rule.id] ?? {
+          x: 30 + index * 35,
+          y: 30 + index * 300,
         }
-        if (block.previousConnection) {
-          connection?.connect(block.previousConnection)
-        }
-        connection = block.nextConnection
-      }
-      const position = document.layout[rule.id] ?? {
-        x: 30 + index * 35,
-        y: 30 + index * 300,
-      }
-      root.moveBy(position.x, position.y)
-    }
+      )
+    })
     if (workspace instanceof Blockly.WorkspaceSvg) {
       workspace.render()
     }

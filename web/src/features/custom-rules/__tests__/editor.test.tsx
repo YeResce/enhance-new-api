@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import * as Blockly from 'blockly/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
@@ -31,12 +32,18 @@ import {
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { SettingsPageProvider } from '@/features/system-settings/components/settings-page-context'
 import { api } from '@/lib/api'
 
 import { CustomRules } from '../index'
 import type { RuleState } from '../types'
+
+// jsdom has no canvas to normalize theme colors, so the workspace keeps
+// Blockly's default palette.
+vi.mock('@/lib/theme-color', () => ({ useThemeColor: () => undefined }))
 
 const initial = (): RuleState => ({
   document: {
@@ -47,12 +54,29 @@ const initial = (): RuleState => ({
   load_error: false,
 })
 
+function Fixture() {
+  const [actions, setActions] = useState<HTMLDivElement | null>(null)
+  const [titleStatus, setTitleStatus] = useState<HTMLSpanElement | null>(null)
+  return (
+    <>
+      <div ref={setActions} />
+      <span ref={setTitleStatus} />
+      <SettingsPageProvider
+        actionsContainer={actions}
+        titleStatusContainer={titleStatus}
+      >
+        <CustomRules />
+      </SettingsPageProvider>
+    </>
+  )
+}
+
 async function renderRules() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   const router = createRouter({
-    routeTree: createRootRoute({ component: CustomRules }),
+    routeTree: createRootRoute({ component: Fixture }),
     history: createMemoryHistory({ initialEntries: ['/'] }),
   })
   render(
@@ -60,8 +84,25 @@ async function renderRules() {
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
-  await screen.findByRole('region', { name: 'Rule blocks workspace' })
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: 'Repeated device invitation check' })
+    ).toBeEnabled()
+  )
 }
+
+const addTemplate = async (name: string, summary: RegExp) => {
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name }))
+  await screen.findByText(summary)
+}
+const addEmailTemplate = () =>
+  addTemplate('Block an email domain', /Email domain = example\.invalid/)
+const addDeviceTemplate = () =>
+  addTemplate(
+    'Repeated device invitation check',
+    /Device was used before = Yes/
+  )
 
 beforeEach(() => {
   vi.spyOn(api, 'get').mockResolvedValue({
@@ -115,12 +156,9 @@ test('a template creates editable blocks and saves the observation configuration
   expect(screen.getByRole('combobox', { name: 'Event' })).toHaveTextContent(
     'Registration'
   )
-  await user.click(
-    screen.getByRole('button', { name: 'Repeated device invitation check' })
-  )
-  await screen.findByRole('region', { name: 'Rule blocks workspace' })
-  expect(screen.getByText(/Device was used before = Yes/)).toBeInTheDocument()
+  await addDeviceTemplate()
   await user.click(screen.getByRole('switch', { name: 'Enable custom rules' }))
+  expect(screen.getByText('Unsaved changes')).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Save Changes' }))
   await waitFor(() =>
     expect(api.put).toHaveBeenCalledWith(
@@ -141,14 +179,15 @@ test('a template creates editable blocks and saves the observation configuration
       })
     )
   )
+  await waitFor(() =>
+    expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument()
+  )
 })
 
 test('enforcement requires confirmation and sends no request before approval', async () => {
   const user = userEvent.setup()
   await renderRules()
-  await user.click(
-    screen.getByRole('button', { name: 'Block an email domain' })
-  )
+  await addEmailTemplate()
   await user.click(screen.getByRole('switch', { name: 'Enable custom rules' }))
   await user.click(screen.getByRole('combobox', { name: 'Mode' }))
   await user.click(screen.getByRole('option', { name: 'Enforce rules' }))
@@ -175,9 +214,7 @@ test('testing a draft does not save it or publish restrictions', async () => {
     },
   })
   await renderRules()
-  await user.click(
-    screen.getByRole('button', { name: 'Block an email domain' })
-  )
+  await addEmailTemplate()
   await user.click(screen.getByRole('button', { name: 'Run test' }))
   await waitFor(() =>
     expect(api.post).toHaveBeenCalledWith(
@@ -215,9 +252,7 @@ test('saving prevents editing until the server has acknowledged the blocks', asy
       })
   )
   await renderRules()
-  await user.click(
-    screen.getByRole('button', { name: 'Block an email domain' })
-  )
+  await addEmailTemplate()
   await user.click(screen.getByRole('button', { name: 'Save Changes' }))
   expect(screen.getByRole('combobox', { name: 'Mode' })).toBeDisabled()
   expect(
@@ -229,7 +264,7 @@ test('saving prevents editing until the server has acknowledged the blocks', asy
   )
 })
 
-test('an obsolete revision keeps the blocks available after a failed save', async () => {
+test('a conflict keeps the draft and reload returns to the saved rules', async () => {
   const user = userEvent.setup()
   vi.spyOn(api, 'put').mockRejectedValue({
     response: {
@@ -241,15 +276,169 @@ test('an obsolete revision keeps the blocks available after a failed save', asyn
     },
   })
   await renderRules()
-  await user.click(
-    screen.getByRole('button', { name: 'Block an email domain' })
-  )
+  await addEmailTemplate()
   await user.click(screen.getByRole('button', { name: 'Save Changes' }))
   await waitFor(() => expect(api.put).toHaveBeenCalled())
   expect(
     screen.getByRole('region', { name: 'Rule blocks workspace' })
   ).toBeInTheDocument()
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Rules changed elsewhere'
+  )
   expect(screen.getByRole('button', { name: 'Reload' })).toBeEnabled()
-  fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
-  expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Reload saved rules' }))
+  const dialog = await screen.findByRole('alertdialog')
+  await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
+  await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
+  await screen.findByText('No rules yet')
+  expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+})
+
+test('saving keeps the canvas instead of rebuilding it', async () => {
+  const user = userEvent.setup()
+  await renderRules()
+  const canvas = screen.getByRole('region', { name: 'Rule blocks workspace' })
+  await addEmailTemplate()
+  await user.click(screen.getByRole('switch', { name: 'Enable custom rules' }))
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+  )
+  expect(screen.getByRole('region', { name: 'Rule blocks workspace' })).toBe(
+    canvas
+  )
+})
+
+test('adding a template keeps the test parameters', async () => {
+  const user = userEvent.setup()
+  await renderRules()
+  await user.click(screen.getByRole('button', { name: 'Simulation parameters' }))
+  const address = screen.getByRole('textbox', { name: 'IP address' })
+  await user.clear(address)
+  await user.type(address, '198.51.100.7')
+  await addEmailTemplate()
+  expect(screen.getByRole('textbox', { name: 'IP address' })).toHaveValue(
+    '198.51.100.7'
+  )
+})
+
+test('undo and redo follow the canvas history', async () => {
+  const user = userEvent.setup()
+  await renderRules()
+  const undo = () => screen.getByRole('button', { name: 'Undo' })
+  const redo = () => screen.getByRole('button', { name: 'Redo' })
+  expect(undo()).toBeDisabled()
+  expect(redo()).toBeDisabled()
+  await addEmailTemplate()
+  expect(undo()).toBeEnabled()
+  await user.click(undo())
+  await screen.findByText('No rules yet')
+  expect(redo()).toBeEnabled()
+  await user.click(redo())
+  await screen.findByText(/Email domain = example.invalid/)
+})
+
+test('an invalid draft can still switch the rules off after confirmation', async () => {
+  const user = userEvent.setup()
+  await renderRules()
+  await addEmailTemplate()
+  Blockly.getMainWorkspace()
+    .getBlocksByType('rule_text')[0]
+    .setFieldValue('fingerprint', 'FIELD')
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Enter a 64-character device fingerprint'
+  )
+  expect(screen.getByRole('button', { name: 'Run test' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Switch to JSON' })).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog).toHaveTextContent(
+    'Turn off custom rules without saving the draft?'
+  )
+  await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledWith(
+      '/api/option/custom_rules',
+      expect.objectContaining({
+        document: expect.objectContaining({
+          policy: expect.objectContaining({ enabled: false, rules: [] }),
+        }),
+      })
+    )
+  )
+  await screen.findByText('No rules yet')
+})
+
+test('invalid stored rules are reported on load', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { ...initial(), load_error: true } },
+  })
+  await renderRules()
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Stored rules are invalid'
+  )
+})
+
+test('the code view shows the rules as JSON and applies edits back to the blocks', async () => {
+  const user = userEvent.setup()
+  await renderRules()
+  await addEmailTemplate()
+  await user.click(screen.getByRole('button', { name: 'Switch to JSON' }))
+  const editor = (await screen.findByRole('textbox', {
+    name: 'Rule code',
+  })) as HTMLTextAreaElement
+  expect(editor.value).toContain('"name": "Block an email domain"')
+  expect(
+    screen.queryByRole('region', { name: 'Rule blocks workspace' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('button', { name: 'Repeated device invitation check' })
+  ).toBeDisabled()
+  expect(screen.getByRole('combobox', { name: 'Mode' })).toBeDisabled()
+  fireEvent.input(editor, {
+    target: {
+      value: editor.value.replace('"mode": "monitor"', '"mode": "enforce"'),
+    },
+  })
+  await user.click(screen.getByRole('button', { name: 'Switch to Visual' }))
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog).toHaveTextContent('Switch to blocks and replace the canvas?')
+  await user.click(within(dialog).getByRole('button', { name: 'Switch to Visual' }))
+  await screen.findByRole('region', { name: 'Rule blocks workspace' })
+  await screen.findByText(/Email domain = example.invalid/)
+  expect(screen.getByRole('combobox', { name: 'Mode' })).toHaveTextContent(
+    'Enforce rules'
+  )
+})
+
+test('invalid code keeps the editor in code mode and blocks saving', async () => {
+  const user = userEvent.setup()
+  await renderRules()
+  await addEmailTemplate()
+  await user.click(screen.getByRole('button', { name: 'Switch to JSON' }))
+  const editor = await screen.findByRole('textbox', { name: 'Rule code' })
+  fireEvent.input(editor, { target: { value: '{"rules": ' } })
+  expect(await screen.findByRole('alert')).toHaveTextContent('Invalid JSON')
+  expect(screen.getByRole('button', { name: 'Switch to Visual' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+})
+
+test('a rule the server would reject is reported at its location in the code', async () => {
+  const user = userEvent.setup()
+  await renderRules()
+  await addEmailTemplate()
+  await user.click(screen.getByRole('button', { name: 'Switch to JSON' }))
+  const editor = (await screen.findByRole('textbox', {
+    name: 'Rule code',
+  })) as HTMLTextAreaElement
+  const policy = JSON.parse(editor.value) as {
+    rules: { scope: string; actions: { kind: string }[] }[]
+  }
+  policy.rules[0].scope = 'oauth_register'
+  policy.rules[0].actions = [{ kind: 'challenge' }]
+  fireEvent.input(editor, { target: { value: JSON.stringify(policy, null, 2) } })
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Invalid rule code at rules[0].actions[0]'
+  )
 })

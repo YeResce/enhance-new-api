@@ -98,8 +98,14 @@ export interface PreviewResult {
   added_score: number
   rules: RuleResult[]
 }
-export interface WorkspaceDraft {
+/** Rules and canvas positions read from the workspace. */
+export interface RuleSet {
   rules: Rule[]
   layout: RuleDocument['layout']
+}
+export interface WorkspaceDraft extends RuleSet {
   error?: string
+  /** Whether the workspace can still undo or redo the last block edit. */
+  canUndo: boolean
+  canRedo: boolean
 }
