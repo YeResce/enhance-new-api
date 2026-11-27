@@ -36,11 +36,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useUsageTrend } from '@/features/dashboard/hooks/use-usage-trend'
 import { toIntlLocale } from '@/i18n/languages'
 import dayjs from '@/lib/dayjs'
-import {
-  formatCompactNumber,
-  formatNumber,
-  formatQuota,
-} from '@/lib/format'
+import { formatCompactNumber, formatNumber, formatQuota } from '@/lib/format'
 
 const TREND_BUCKETS = 24
 
@@ -135,98 +131,106 @@ export function UsageTrendChart() {
             {trend.loading ? (
               <Skeleton className='h-60 w-full' />
             ) : (
-          <div className='relative'>
-            <ResponsiveContainer width='100%' height={240}>
-              <AreaChart
-                data={points}
-                margin={{ top: 8, right: 4, bottom: 0, left: -12 }}
-              >
-                <defs>
-                  <linearGradient
-                    id={gradientId}
-                    x1='0'
-                    x2='0'
-                    y1='0'
-                    y2='1'
+              <div className='relative'>
+                <ResponsiveContainer width='100%' height={240}>
+                  <AreaChart
+                    data={points}
+                    margin={{ top: 8, right: 4, bottom: 0, left: -12 }}
                   >
-                    <stop offset='0%' stopColor={color} stopOpacity={0.22} />
-                    <stop offset='100%' stopColor={color} stopOpacity={0.02} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid
-                  vertical={false}
-                  stroke='var(--border)'
-                  strokeDasharray='3 3'
-                />
-                <XAxis
-                  dataKey='label'
-                  tickLine={false}
-                  axisLine={false}
-                  minTickGap={28}
-                  tickMargin={8}
-                  tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
-                />
-                <YAxis
-                  width={52}
-                  tickLine={false}
-                  axisLine={false}
-                  tickMargin={4}
-                  tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
-                  tickFormatter={(value: number) =>
-                    formatCompactNumber(value, locale)
-                  }
-                />
-                <Tooltip
-                  cursor={{
-                    stroke: 'var(--border)',
-                    strokeWidth: 1,
-                    strokeDasharray: '3 3',
-                  }}
-                  contentStyle={{
-                    background: 'var(--popover)',
-                    border: '1px solid var(--border)',
-                    borderRadius: 4,
-                    boxShadow: 'var(--arco-shadow-2)',
-                    fontSize: 12,
-                    padding: '8px 10px',
-                  }}
-                  labelStyle={{
-                    color: 'var(--muted-foreground)',
-                    marginBottom: 4,
-                  }}
-                  itemStyle={{ color: 'var(--foreground)' }}
-                  formatter={(value) => [
-                    metric === 'quota'
-                      ? formatQuota(Number(value))
-                      : formatNumber(Number(value), locale),
-                    metricLabel,
-                  ]}
-                />
-                <Area
-                  type='monotone'
-                  dataKey={metric}
-                  stroke={color}
-                  strokeWidth={2}
-                  fill={`url(#${gradientId})`}
-                  dot={false}
-                  activeDot={{
-                    r: 3,
-                    strokeWidth: 2,
-                    stroke: 'var(--card)',
-                    fill: color,
-                  }}
-                  isAnimationActive={false}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-            {!hasData && (
-              <div className='pointer-events-none absolute inset-0 flex items-center justify-center'>
-                <span className='bg-card/90 text-muted-foreground rounded-sm px-2 py-1 text-xs'>
-                  {t('No usage in the last 24 hours')}
-                </span>
+                    <defs>
+                      <linearGradient
+                        id={gradientId}
+                        x1='0'
+                        x2='0'
+                        y1='0'
+                        y2='1'
+                      >
+                        <stop
+                          offset='0%'
+                          stopColor={color}
+                          stopOpacity={0.22}
+                        />
+                        <stop
+                          offset='100%'
+                          stopColor={color}
+                          stopOpacity={0.02}
+                        />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid
+                      vertical={false}
+                      stroke='var(--border)'
+                      strokeDasharray='3 3'
+                    />
+                    <XAxis
+                      dataKey='label'
+                      tickLine={false}
+                      axisLine={false}
+                      minTickGap={28}
+                      tickMargin={8}
+                      tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+                    />
+                    <YAxis
+                      width={52}
+                      tickLine={false}
+                      axisLine={false}
+                      tickMargin={4}
+                      tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+                      tickFormatter={(value: number) =>
+                        formatCompactNumber(value, locale)
+                      }
+                    />
+                    <Tooltip
+                      cursor={{
+                        stroke: 'var(--border)',
+                        strokeWidth: 1,
+                        strokeDasharray: '3 3',
+                      }}
+                      contentStyle={{
+                        background: 'var(--popover)',
+                        border: '1px solid var(--border)',
+                        borderRadius: 4,
+                        boxShadow: 'var(--arco-shadow-2)',
+                        fontSize: 12,
+                        padding: '8px 10px',
+                      }}
+                      labelStyle={{
+                        color: 'var(--muted-foreground)',
+                        marginBottom: 4,
+                      }}
+                      itemStyle={{ color: 'var(--foreground)' }}
+                      formatter={(value) => [
+                        metric === 'quota'
+                          ? formatQuota(Number(value))
+                          : formatNumber(Number(value), locale),
+                        metricLabel,
+                      ]}
+                    />
+                    <Area
+                      type='monotone'
+                      dataKey={metric}
+                      stroke={color}
+                      strokeWidth={2}
+                      fill={`url(#${gradientId})`}
+                      dot={false}
+                      activeDot={{
+                        r: 3,
+                        strokeWidth: 2,
+                        stroke: 'var(--card)',
+                        fill: color,
+                      }}
+                      isAnimationActive={false}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+                {!hasData && (
+                  <div className='pointer-events-none absolute inset-0 flex items-center justify-center'>
+                    <span className='bg-card/90 text-muted-foreground rounded-sm px-2 py-1 text-xs'>
+                      {t('No usage in the last 24 hours')}
+                    </span>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
             )}
           </div>
         </>

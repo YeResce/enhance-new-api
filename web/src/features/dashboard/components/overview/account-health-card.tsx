@@ -52,14 +52,17 @@ export function AccountHealthCard() {
   const usedPercent =
     totalQuota > 0 ? Math.min(100, (usedQuota / totalQuota) * 100) : 0
 
-  const health = getHealthState(remainQuota, trend.failed ? 0 : trend.recentUsage)
-  const runwayDays = trend.failed ? null : getRunwayDays(remainQuota, trend.recentUsage)
+  const health = getHealthState(
+    remainQuota,
+    trend.failed ? 0 : trend.recentUsage
+  )
+  const runwayDays = trend.failed
+    ? null
+    : getRunwayDays(remainQuota, trend.recentUsage)
 
   const runwayDisplay = useMemo(
     () =>
-      trend.failed
-        ? '—'
-        : describeRunway(runwayDays, remainQuota, t, locale),
+      trend.failed ? '—' : describeRunway(runwayDays, remainQuota, t, locale),
     [locale, remainQuota, runwayDays, t, trend.failed]
   )
 

@@ -59,9 +59,9 @@ describe('normalizeEndpoint', () => {
   })
 
   it('keeps a full chat completions endpoint as configured', () => {
-    expect(normalizeEndpoint('https://gw.example.com/v1/chat/completions/')).toBe(
-      'https://gw.example.com/v1/chat/completions'
-    )
+    expect(
+      normalizeEndpoint('https://gw.example.com/v1/chat/completions/')
+    ).toBe('https://gw.example.com/v1/chat/completions')
   })
 })
 
@@ -104,9 +104,7 @@ describe('buildCurlCommand', () => {
       apiKey: 'sk-test',
       model: 'gpt-4o-mini',
     })
-    expect(curl).toContain(
-      'curl https://gw.example.com/v1/chat/completions \\'
-    )
+    expect(curl).toContain('curl https://gw.example.com/v1/chat/completions \\')
     expect(curl).toContain('Authorization: Bearer sk-test')
     expect(curl).toContain(`"model":"gpt-4o-mini"`)
     expect(curl.split('\n')).toHaveLength(4)

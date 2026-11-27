@@ -19,8 +19,9 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 
-import { computeTimeRange } from '@/lib/time'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { computeTimeRange } from '@/lib/time'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { getUserQuotaDates } from '../api'
 import {
@@ -29,7 +30,6 @@ import {
   sumBucketQuota,
   type UsageBucket,
 } from '../lib/usage-series'
-import { useAuthStore } from '@/stores/auth-store'
 
 /** The overview trend always covers the trailing 24 hours. */
 export const OVERVIEW_TREND_HOURS = 24
@@ -50,10 +50,7 @@ export interface UsageTrendResult {
 export function useUsageTrend(bucketCount: number): UsageTrendResult {
   const user = useAuthStore((state) => state.auth.user)
   const remainQuota = Number(user?.quota ?? 0)
-  const range = useMemo(
-    () => computeTimeRange(OVERVIEW_TREND_HOURS / 24),
-    []
-  )
+  const range = useMemo(() => computeTimeRange(OVERVIEW_TREND_HOURS / 24), [])
 
   const query = useQuery({
     queryKey: [
@@ -91,6 +88,14 @@ export function useUsageTrend(bucketCount: number): UsageTrendResult {
       loading: query.isLoading,
       failed: query.isError,
     }
-  }, [items, range.start_timestamp, range.end_timestamp, bucketCount, remainQuota, query.isLoading, query.isError])
+  }, [
+    items,
+    range.start_timestamp,
+    range.end_timestamp,
+    bucketCount,
+    remainQuota,
+    query.isLoading,
+    query.isError,
+  ])
   return { ...series, refetch: () => void query.refetch() }
 }

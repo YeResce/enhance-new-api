@@ -117,7 +117,9 @@ describe('overview panel error and empty states', () => {
     expect(
       await screen.findByText('No uptime monitoring configured')
     ).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Retry' })
+    ).not.toBeInTheDocument()
   })
 
   it('the uptime panel renders monitors with theme tokens and a percent uptime', async () => {

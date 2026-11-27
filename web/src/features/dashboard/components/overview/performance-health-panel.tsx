@@ -80,73 +80,73 @@ export function PerformanceHealthPanel() {
       ) : (
         <>
           <div className='grid grid-cols-1 gap-2 sm:grid-cols-3'>
-        <MetricCell
-          icon={HeartPulse}
-          label={t('Success rate')}
-          value={formatUptimePct(summary?.success_rate ?? Number.NaN)}
-          loading={loading}
-          valueClassName={getSuccessRateTextClass(
-            summary?.success_rate ?? Number.NaN
-          )}
-        />
-        <MetricCell
-          icon={Timer}
-          label={t('Average latency')}
-          value={formatLatency(summary?.avg_latency_ms ?? 0)}
-          loading={loading}
-        />
-        <MetricCell
-          icon={Gauge}
-          label={t('Throughput')}
-          value={formatThroughput(summary?.avg_tps ?? 0)}
-          loading={loading}
-        />
-      </div>
+            <MetricCell
+              icon={HeartPulse}
+              label={t('Success rate')}
+              value={formatUptimePct(summary?.success_rate ?? Number.NaN)}
+              loading={loading}
+              valueClassName={getSuccessRateTextClass(
+                summary?.success_rate ?? Number.NaN
+              )}
+            />
+            <MetricCell
+              icon={Timer}
+              label={t('Average latency')}
+              value={formatLatency(summary?.avg_latency_ms ?? 0)}
+              loading={loading}
+            />
+            <MetricCell
+              icon={Gauge}
+              label={t('Throughput')}
+              value={formatThroughput(summary?.avg_tps ?? 0)}
+              loading={loading}
+            />
+          </div>
 
-      {loading ? (
-        <div className='flex flex-col gap-1.5'>
-          {['success', 'latency', 'throughput'].map((key) => (
-            <Skeleton key={key} className='h-5 w-full' />
-          ))}
-        </div>
-      ) : (
-        topModels.length > 0 && (
-          <div className='flex flex-col gap-1.5'>
-            <span className='text-muted-foreground text-xs font-medium'>
-              {t('Top models by traffic')}
-            </span>
-            <div className='grid grid-cols-1 gap-x-4 sm:grid-cols-2'>
-              {topModels.map((model) => (
-                <div
-                  key={model.model_name}
-                  className='flex items-center justify-between gap-2 py-0.5'
-                >
-                  <span className='text-muted-foreground min-w-0 flex-1 truncate font-mono text-xs'>
-                    {model.model_name}
-                  </span>
-                  <span className='inline-flex shrink-0 items-center gap-1'>
-                    <span
-                      className={cn(
-                        'size-1.5 rounded-full',
-                        getSuccessRateDotClass(model.success_rate)
-                      )}
-                      aria-hidden='true'
-                    />
-                    <span
-                      className={cn(
-                        'text-xs font-semibold tabular-nums',
-                        getSuccessRateTextClass(model.success_rate)
-                      )}
-                    >
-                      {formatUptimePct(model.success_rate)}
-                    </span>
-                  </span>
-                </div>
+          {loading ? (
+            <div className='flex flex-col gap-1.5'>
+              {['success', 'latency', 'throughput'].map((key) => (
+                <Skeleton key={key} className='h-5 w-full' />
               ))}
             </div>
-          </div>
-        )
-      )}
+          ) : (
+            topModels.length > 0 && (
+              <div className='flex flex-col gap-1.5'>
+                <span className='text-muted-foreground text-xs font-medium'>
+                  {t('Top models by traffic')}
+                </span>
+                <div className='grid grid-cols-1 gap-x-4 sm:grid-cols-2'>
+                  {topModels.map((model) => (
+                    <div
+                      key={model.model_name}
+                      className='flex items-center justify-between gap-2 py-0.5'
+                    >
+                      <span className='text-muted-foreground min-w-0 flex-1 truncate font-mono text-xs'>
+                        {model.model_name}
+                      </span>
+                      <span className='inline-flex shrink-0 items-center gap-1'>
+                        <span
+                          className={cn(
+                            'size-1.5 rounded-full',
+                            getSuccessRateDotClass(model.success_rate)
+                          )}
+                          aria-hidden='true'
+                        />
+                        <span
+                          className={cn(
+                            'text-xs font-semibold tabular-nums',
+                            getSuccessRateTextClass(model.success_rate)
+                          )}
+                        >
+                          {formatUptimePct(model.success_rate)}
+                        </span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )
+          )}
         </>
       )}
     </ArcoCard>

@@ -17,8 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { useMemo } from 'react'
-import { useTranslation } from 'react-i18next'
 import {
   BookOpen,
   CreditCard,
@@ -29,6 +27,13 @@ import {
   TerminalSquare,
   Timer,
 } from 'lucide-react'
+import { useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { getApiKeys } from '@/features/keys/api'
+import type { ApiKey } from '@/features/keys/types'
+import { getUserModels } from '@/lib/api'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
 import type {
   SetupQuickAction,
@@ -36,17 +41,12 @@ import type {
   SetupSignal,
   SetupStep,
 } from '../components/overview/setup-guide-types'
-import { getApiKeys } from '@/features/keys/api'
-import type { ApiKey } from '@/features/keys/types'
-import { getUserModels } from '@/lib/api'
-import { requireServerSuccess } from '@/lib/server-error-message'
-
-import { useApiInfo } from './use-status-data'
 import {
   formatDisplayKey,
   getPreferredKey,
   normalizeEndpoint,
 } from '../lib/setup-guide'
+import { useApiInfo } from './use-status-data'
 
 export interface SetupGuideData {
   steps: SetupStep[]
@@ -120,7 +120,13 @@ export function useSetupGuideData(props: {
         completed: props.requestCount > 0,
       },
     ]
-  }, [apiKeysQuery.data, props.remainQuota, props.requestCount, props.usedQuota, t])
+  }, [
+    apiKeysQuery.data,
+    props.remainQuota,
+    props.requestCount,
+    props.usedQuota,
+    t,
+  ])
 
   const quickActions = useMemo<SetupQuickAction[]>(() => {
     const actions: SetupQuickAction[] = [
@@ -162,7 +168,13 @@ export function useSetupGuideData(props: {
         loading: modelsQuery.isPending,
       },
     ],
-    [apiInfoItems.length, apiKeysQuery.data, modelsQuery.data, modelsQuery.isPending, t]
+    [
+      apiInfoItems.length,
+      apiKeysQuery.data,
+      modelsQuery.data,
+      modelsQuery.isPending,
+      t,
+    ]
   )
 
   const example = useMemo<SetupRequestExample>(() => {

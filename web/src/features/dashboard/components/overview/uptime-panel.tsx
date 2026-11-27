@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -19,7 +20,6 @@ For commercial licensing, please contact support@quantumnous.com
 import { Activity, RotateCw } from 'lucide-react'
 import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useQuery } from '@tanstack/react-query'
 
 import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
@@ -29,8 +29,8 @@ import type {
   UptimeGroupResult,
   UptimeMonitor,
 } from '@/features/dashboard/types'
-import { requireServerSuccess } from '@/lib/server-error-message'
 import { formatUptimePct } from '@/features/performance-metrics/lib/format'
+import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import { PanelWrapper } from '../ui/panel-wrapper'
@@ -58,7 +58,8 @@ export function UptimePanel() {
   const { t } = useTranslation()
   const query = useQuery({
     queryKey: ['dashboard', 'overview', 'uptime'],
-    queryFn: async () => requireServerSuccess(await getUptimeStatus()).data ?? [],
+    queryFn: async () =>
+      requireServerSuccess(await getUptimeStatus()).data ?? [],
     staleTime: 60 * 1000,
   })
   const groups: UptimeGroupResult[] = query.data ?? []

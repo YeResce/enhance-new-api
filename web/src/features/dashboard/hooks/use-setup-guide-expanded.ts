@@ -50,8 +50,7 @@ export function useSetupGuideExpanded(props: {
     getSavedSetupGuideExpanded()
   )
   const toggleRef = useRef<HTMLButtonElement>(null)
-  const expanded =
-    manual ?? (props.statusReady && !props.setupComplete)
+  const expanded = manual ?? (props.statusReady && !props.setupComplete)
 
   const toggle = useCallback(() => {
     const next = !expanded

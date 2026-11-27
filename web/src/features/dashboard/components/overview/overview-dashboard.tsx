@@ -1,3 +1,5 @@
+import { ListChecks } from 'lucide-react'
+import { useId } from 'react'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,8 +19,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useTranslation } from 'react-i18next'
-import { ListChecks } from 'lucide-react'
-import { useId } from 'react'
 
 import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
@@ -28,9 +28,7 @@ import { ROLE } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
-import {
-  useDashboardContentVisibility,
-} from '../../hooks/use-status-data'
+import { useDashboardContentVisibility } from '../../hooks/use-status-data'
 import { AccountHealthCard } from './account-health-card'
 import { AnnouncementsPanel } from './announcements-panel'
 import { ApiInfoPanel } from './api-info-panel'
@@ -70,11 +68,14 @@ export function OverviewDashboard() {
     usedQuota,
     hasUser: Boolean(user),
   })
-  const { expanded: setupGuideExpanded, toggle: handleSetupGuideToggle, toggleRef: setupGuideToggleRef } =
-    useSetupGuideExpanded({
-      setupComplete: guide.setupComplete,
-      statusReady: guide.statusReady,
-    })
+  const {
+    expanded: setupGuideExpanded,
+    toggle: handleSetupGuideToggle,
+    toggleRef: setupGuideToggleRef,
+  } = useSetupGuideExpanded({
+    setupComplete: guide.setupComplete,
+    statusReady: guide.statusReady,
+  })
 
   const panelCount = [
     isAdmin,

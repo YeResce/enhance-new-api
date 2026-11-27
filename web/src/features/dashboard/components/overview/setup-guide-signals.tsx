@@ -45,10 +45,7 @@ export function SetupSignalList(props: { signals: SetupSignal[] }) {
             </dt>
             <dd className='text-foreground max-w-[55%] truncate text-xs font-medium'>
               {signal.loading ? (
-                <Skeleton
-                  className='h-3 w-20'
-                  aria-label={t('Loading')}
-                />
+                <Skeleton className='h-3 w-20' aria-label={t('Loading')} />
               ) : (
                 signal.value
               )}

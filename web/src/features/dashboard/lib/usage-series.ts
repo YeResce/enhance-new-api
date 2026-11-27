@@ -18,9 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { TFunction } from 'i18next'
 
-import { formatNumber } from '@/lib/format'
-
 import type { ArcoTagTone } from '@/components/arco'
+import { formatNumber } from '@/lib/format'
 
 import type { QuotaDataItem } from '../types'
 
@@ -46,7 +45,11 @@ export function buildUsageBuckets(
   const width = span / bucketCount
   const buckets: UsageBucket[] = Array.from(
     { length: bucketCount },
-    (_, index) => ({ start: rangeStart + Math.round(index * width), quota: 0, count: 0 })
+    (_, index) => ({
+      start: rangeStart + Math.round(index * width),
+      quota: 0,
+      count: 0,
+    })
   )
 
   for (const item of items) {

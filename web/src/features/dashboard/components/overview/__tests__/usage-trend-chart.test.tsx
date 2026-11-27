@@ -94,7 +94,9 @@ describe('overview usage trend chart', () => {
     expect(
       await screen.findByText('No usage in the last 24 hours')
     ).toBeVisible()
-    expect(screen.queryByText('Failed to load usage trend')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Failed to load usage trend')
+    ).not.toBeInTheDocument()
   })
 
   it('switches the headline between consumption and request counts', async () => {

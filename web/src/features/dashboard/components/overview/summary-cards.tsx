@@ -27,8 +27,8 @@ import {
   getHealthState,
   getRunwayDays,
 } from '@/features/dashboard/lib/usage-series'
-import { toIntlLocale } from '@/i18n/languages'
 import { useStatus } from '@/hooks/use-status'
+import { toIntlLocale } from '@/i18n/languages'
 import { getCurrencyLabel, isCurrencyDisplayEnabled } from '@/lib/currency'
 import { formatNumber, formatQuota } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
@@ -85,8 +85,13 @@ export function SummaryCards() {
       : isCurrencyDisplayEnabled()
   const currencyLabel = currencyEnabled ? getCurrencyLabel() : 'Tokens'
 
-  const health = getHealthState(remainQuota, trend.failed ? 0 : trend.recentUsage)
-  const runwayDays = trend.failed ? null : getRunwayDays(remainQuota, trend.recentUsage)
+  const health = getHealthState(
+    remainQuota,
+    trend.failed ? 0 : trend.recentUsage
+  )
+  const runwayDays = trend.failed
+    ? null
+    : getRunwayDays(remainQuota, trend.recentUsage)
 
   const usageSeries = useMemo(
     () => trend.buckets.map((bucket) => bucket.quota),
@@ -129,11 +134,7 @@ export function SummaryCards() {
       />
 
       {cards.map((card) => {
-        const sparkline = resolveSparkline(
-          card.key,
-          usageSeries,
-          requestSeries
-        )
+        const sparkline = resolveSparkline(card.key, usageSeries, requestSeries)
 
         return (
           <StatCard

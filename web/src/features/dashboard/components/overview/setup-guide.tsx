@@ -17,20 +17,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import {
-  ChevronDown,
-  ChevronUp,
-  KeyRound,
-  ListChecks,
-} from 'lucide-react'
+import { ChevronDown, ChevronUp, KeyRound, ListChecks } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { ArcoCard } from '@/components/arco'
 import { Button } from '@/components/ui/button'
 
-import { SetupGuideStepRow } from './setup-guide-step-row'
 import { SetupRequestPreview } from './setup-guide-request-preview'
 import { SetupSignalList } from './setup-guide-signals'
+import { SetupGuideStepRow } from './setup-guide-step-row'
 import type {
   SetupQuickAction,
   SetupRequestExample,

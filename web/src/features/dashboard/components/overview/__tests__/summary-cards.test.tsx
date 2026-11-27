@@ -132,26 +132,29 @@ describe('overview summary cards', () => {
     ['ru', '1 234 567'],
     ['vi', '1.234.567'],
     ['xx-YY', '1,234,567'],
-  ])('formats the request counter with the %s locale', async (language, expected) => {
-    useAuthStore.getState().auth.setUser({
-      id: 1,
-      username: 'locale-user',
-      role: 1,
-      quota: 1000000,
-      used_quota: 1000,
-      request_count: 1234567,
-    })
-    // A language only resolves once it has a resource bundle, mirroring the
-    // production locale files.
-    i18next.addResourceBundle(language, 'translation', {})
-    await i18next.changeLanguage(language)
+  ])(
+    'formats the request counter with the %s locale',
+    async (language, expected) => {
+      useAuthStore.getState().auth.setUser({
+        id: 1,
+        username: 'locale-user',
+        role: 1,
+        quota: 1000000,
+        used_quota: 1000,
+        request_count: 1234567,
+      })
+      // A language only resolves once it has a resource bundle, mirroring the
+      // production locale files.
+      i18next.addResourceBundle(language, 'translation', {})
+      await i18next.changeLanguage(language)
 
-    try {
-      renderSummaryCards()
-      expect(await screen.findByText(expected)).toBeVisible()
-    } finally {
-      await i18next.changeLanguage('en')
-      i18next.removeResourceBundle(language, 'translation')
+      try {
+        renderSummaryCards()
+        expect(await screen.findByText(expected)).toBeVisible()
+      } finally {
+        await i18next.changeLanguage('en')
+        i18next.removeResourceBundle(language, 'translation')
+      }
     }
-  })
+  )
 })
