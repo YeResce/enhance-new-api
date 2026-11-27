@@ -23,7 +23,14 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -245,5 +252,64 @@ describe('overview setup guide', () => {
     expect(
       screen.queryByRole('button', { name: 'Setup guide' })
     ).not.toBeInTheDocument()
+  })
+
+  it('holds the create-key call to action until the key query resolves', async () => {
+    window.localStorage.setItem(storageKey, 'expanded')
+    let release: () => void = () => {}
+    const keysGate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      switch (url) {
+        case '/api/token/?p=1&size=10':
+          await keysGate
+          return {
+            data: {
+              success: true,
+              data: {
+                items: [{ id: 1, name: 'App key', key: 'masked', status: 1 }],
+              },
+            },
+          }
+        case '/api/status':
+          return {
+            data: {
+              data: {
+                api_info_enabled: false,
+                announcements_enabled: false,
+                faq_enabled: false,
+                uptime_kuma_enabled: false,
+              },
+            },
+          }
+        case '/api/user/models':
+          return { data: { success: true, data: ['gpt-4o-mini'] } }
+        case '/api/data/self':
+          return { data: { success: true, data: [] } }
+        default:
+          throw new Error(`Unexpected dashboard request: ${url}`)
+      }
+    })
+
+    await renderOverview()
+
+    // While the key query is pending, the preview row shows a skeleton and no
+    // call to action; the card header keeps its own create-key entry.
+    const previewRow = screen
+      .getByText('First API request')
+      .closest('div') as HTMLElement
+    expect(previewRow).toBeInTheDocument()
+    expect(
+      within(previewRow).queryByRole('button', { name: 'Create API Key' })
+    ).not.toBeInTheDocument()
+
+    release()
+
+    expect(
+      await within(previewRow).findByRole('button', {
+        name: 'Copy ready-to-run curl',
+      })
+    ).toBeVisible()
   })
 })

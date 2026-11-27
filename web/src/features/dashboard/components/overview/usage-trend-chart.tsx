@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import dayjs from 'dayjs'
 import { TrendingUp } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -31,10 +30,12 @@ import {
 } from 'recharts'
 
 import { ArcoCard, ArcoSegmented } from '@/components/arco'
+import { ErrorState } from '@/components/error-state'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useUsageTrend } from '@/features/dashboard/hooks/use-usage-trend'
 import { toIntlLocale } from '@/i18n/languages'
+import dayjs from '@/lib/dayjs'
 import {
   formatCompactNumber,
   formatNumber,
@@ -110,21 +111,30 @@ export function UsageTrendChart() {
       }
       bodyClassName='gap-3'
     >
-      <div className='flex items-baseline gap-2'>
-        {trend.loading ? (
-          <Skeleton className='h-7 w-28' />
-        ) : (
-          <span className='text-xl leading-7 font-semibold tabular-nums'>
-            {totalDisplay}
-          </span>
-        )}
-        <span className='text-muted-foreground text-xs'>{metricLabel}</span>
-      </div>
+      {trend.failed ? (
+        <ErrorState
+          title={t('Failed to load usage trend')}
+          description={t('No usage is shown until the data loads.')}
+          onRetry={trend.refetch}
+          className='min-h-52'
+        />
+      ) : (
+        <>
+          <div className='flex items-baseline gap-2'>
+            {trend.loading ? (
+              <Skeleton className='h-7 w-28' />
+            ) : (
+              <span className='text-xl leading-7 font-semibold tabular-nums'>
+                {totalDisplay}
+              </span>
+            )}
+            <span className='text-muted-foreground text-xs'>{metricLabel}</span>
+          </div>
 
-      <div className='min-w-0 flex-1'>
-        {trend.loading ? (
-          <Skeleton className='h-60 w-full' />
-        ) : (
+          <div className='min-w-0 flex-1'>
+            {trend.loading ? (
+              <Skeleton className='h-60 w-full' />
+            ) : (
           <div className='relative'>
             <ResponsiveContainer width='100%' height={240}>
               <AreaChart
@@ -217,8 +227,10 @@ export function UsageTrendChart() {
               </div>
             )}
           </div>
-        )}
-      </div>
+            )}
+          </div>
+        </>
+      )}
     </ArcoCard>
   )
 }

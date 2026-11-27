@@ -40,6 +40,7 @@ export interface UsageTrendResult {
   recentUsage: number
   loading: boolean
   failed: boolean
+  refetch: () => void
 }
 
 /**
@@ -75,7 +76,7 @@ export function useUsageTrend(bucketCount: number): UsageTrendResult {
 
   const items = query.data?.data
 
-  return useMemo(() => {
+  const series = useMemo(() => {
     const buckets = buildUsageBuckets(
       items ?? [],
       range.start_timestamp,
@@ -91,4 +92,5 @@ export function useUsageTrend(bucketCount: number): UsageTrendResult {
       failed: query.isError,
     }
   }, [items, range.start_timestamp, range.end_timestamp, bucketCount, remainQuota, query.isLoading, query.isError])
+  return { ...series, refetch: () => void query.refetch() }
 }

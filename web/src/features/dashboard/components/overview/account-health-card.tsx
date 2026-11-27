@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
 import { ArrowRight, Timer, Wallet } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ArcoCard, ArcoTag } from '@/components/arco'
@@ -28,9 +28,11 @@ import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useUsageTrend } from '@/features/dashboard/hooks/use-usage-trend'
 import {
+  describeRunway,
   getHealthState,
   getRunwayDays,
 } from '@/features/dashboard/lib/usage-series'
+import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatQuota } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -39,9 +41,10 @@ import { useAuthStore } from '@/stores/auth-store'
  * how many days that buys at the recent rate.
  */
 export function AccountHealthCard() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const user = useAuthStore((state) => state.auth.user)
   const trend = useUsageTrend(12)
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
 
   const remainQuota = Number(user?.quota ?? 0)
   const usedQuota = Number(user?.used_quota ?? 0)
@@ -49,17 +52,26 @@ export function AccountHealthCard() {
   const usedPercent =
     totalQuota > 0 ? Math.min(100, (usedQuota / totalQuota) * 100) : 0
 
-  const health = getHealthState(remainQuota, trend.recentUsage)
-  const runwayDays = getRunwayDays(remainQuota, trend.recentUsage)
+  const health = getHealthState(remainQuota, trend.failed ? 0 : trend.recentUsage)
+  const runwayDays = trend.failed ? null : getRunwayDays(remainQuota, trend.recentUsage)
 
-  const runwayDisplay = useMemo(() => {
-    if (runwayDays === null) {
-      return remainQuota <= 0 ? t('Balance depleted') : t('No recent usage')
-    }
-    if (runwayDays < 1) return t('Less than 1 day left')
-    if (runwayDays > 999) return `999+ ${t('days')}`
-    return `~${formatNumber(Math.floor(runwayDays))} ${t('days')}`
-  }, [remainQuota, runwayDays, t])
+  const runwayDisplay = useMemo(
+    () =>
+      trend.failed
+        ? '—'
+        : describeRunway(runwayDays, remainQuota, t, locale),
+    [locale, remainQuota, runwayDays, t, trend.failed]
+  )
+
+  let last24hUsage: ReactNode
+  let runwayValue: ReactNode
+  if (trend.loading) {
+    last24hUsage = <Skeleton className='h-5 w-16' />
+    runwayValue = <Skeleton className='h-5 w-16' />
+  } else {
+    last24hUsage = trend.failed ? '—' : formatQuota(trend.recentUsage)
+    runwayValue = runwayDisplay
+  }
 
   return (
     <ArcoCard
@@ -94,7 +106,7 @@ export function AccountHealthCard() {
         <div className='flex items-center justify-between text-xs'>
           <span className='text-muted-foreground'>{t('Quota used')}</span>
           <span className='text-foreground font-medium tabular-nums'>
-            {formatNumber(Math.round(usedPercent))}%
+            {formatNumber(Math.round(usedPercent), locale)}%
           </span>
         </div>
         <Progress
@@ -110,7 +122,7 @@ export function AccountHealthCard() {
             {t('Last 24h usage')}
           </dt>
           <dd className='text-sm leading-5 font-semibold tabular-nums'>
-            {formatQuota(trend.recentUsage)}
+            {last24hUsage}
           </dd>
         </div>
         <div className='bg-muted flex flex-col gap-1 rounded-md px-3 py-2.5'>
@@ -119,7 +131,7 @@ export function AccountHealthCard() {
             <span className='truncate'>{t('Runway')}</span>
           </dt>
           <dd className='text-sm leading-5 font-semibold tabular-nums'>
-            {runwayDisplay}
+            {runwayValue}
           </dd>
         </div>
       </dl>

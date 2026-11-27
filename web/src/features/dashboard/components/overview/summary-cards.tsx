@@ -22,7 +22,12 @@ import { useTranslation } from 'react-i18next'
 
 import { useSummaryCardsConfig } from '@/features/dashboard/hooks/use-dashboard-config'
 import { useUsageTrend } from '@/features/dashboard/hooks/use-usage-trend'
-import { getHealthState, getRunwayDays } from '@/features/dashboard/lib/usage-series'
+import {
+  describeRunway,
+  getHealthState,
+  getRunwayDays,
+} from '@/features/dashboard/lib/usage-series'
+import { toIntlLocale } from '@/i18n/languages'
 import { useStatus } from '@/hooks/use-status'
 import { getCurrencyLabel, isCurrencyDisplayEnabled } from '@/lib/currency'
 import { formatNumber, formatQuota } from '@/lib/format'
@@ -60,10 +65,11 @@ function resolveSparkline(
  * first, then the three usage counters from the shared config hook.
  */
 export function SummaryCards() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const user = useAuthStore((state) => state.auth.user)
   const { status, loading: statusLoading } = useStatus()
   const trend = useUsageTrend(KPI_SPARKLINE_BUCKETS)
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
 
   const remainQuota = Number(user?.quota ?? 0)
   const usedQuota = Number(user?.used_quota ?? 0)
@@ -79,8 +85,8 @@ export function SummaryCards() {
       : isCurrencyDisplayEnabled()
   const currencyLabel = currencyEnabled ? getCurrencyLabel() : 'Tokens'
 
-  const health = getHealthState(remainQuota, trend.recentUsage)
-  const runwayDays = getRunwayDays(remainQuota, trend.recentUsage)
+  const health = getHealthState(remainQuota, trend.failed ? 0 : trend.recentUsage)
+  const runwayDays = trend.failed ? null : getRunwayDays(remainQuota, trend.recentUsage)
 
   const usageSeries = useMemo(
     () => trend.buckets.map((bucket) => bucket.quota),
@@ -96,25 +102,14 @@ export function SummaryCards() {
     [health.labelKey, health.tone, t]
   )
 
-  let runwayDisplay: string
-  if (runwayDays !== null) {
-    if (runwayDays < 1) {
-      runwayDisplay = t('Less than 1 day left')
-    } else if (runwayDays > 999) {
-      runwayDisplay = `999+ ${t('days')}`
-    } else {
-      runwayDisplay = `~${formatNumber(Math.floor(runwayDays))} ${t('days')}`
-    }
-  } else if (remainQuota <= 0) {
-    runwayDisplay = t('Balance depleted')
-  } else {
-    runwayDisplay = t('No recent usage')
-  }
+  const runwayDisplay = trend.failed
+    ? '—'
+    : describeRunway(runwayDays, remainQuota, t, locale)
 
   const cards = useSummaryCardsConfig({
-    todayUsageDisplay: formatQuota(trend.recentUsage),
+    todayUsageDisplay: trend.failed ? '—' : formatQuota(trend.recentUsage),
     usedDisplay: formatQuota(usedQuota),
-    requestCountDisplay: formatNumber(requestCount),
+    requestCountDisplay: formatNumber(requestCount, locale),
     currencyEnabled,
     currencyLabel,
   })

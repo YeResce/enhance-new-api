@@ -79,6 +79,24 @@ describe('overview usage trend chart', () => {
     ).toBeVisible()
   })
 
+  it('shows an inline error with retry when the usage query fails, then recovers', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(api, 'get').mockRejectedValueOnce(new Error('network down'))
+    renderChart()
+
+    expect(await screen.findByText('Failed to load usage trend')).toBeVisible()
+    expect(
+      screen.queryByText('No usage in the last 24 hours')
+    ).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+
+    expect(
+      await screen.findByText('No usage in the last 24 hours')
+    ).toBeVisible()
+    expect(screen.queryByText('Failed to load usage trend')).not.toBeInTheDocument()
+  })
+
   it('switches the headline between consumption and request counts', async () => {
     const user = userEvent.setup()
     const nowSeconds = Math.floor(Date.now() / 1000)

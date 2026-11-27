@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen } from '@testing-library/react'
+import i18next from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -94,5 +95,63 @@ describe('overview summary cards', () => {
     expect(await screen.findByText('Credit remaining')).toBeVisible()
     expect(screen.getAllByText('Balance depleted').length).toBeGreaterThan(0)
     expect(screen.queryByText('Healthy')).not.toBeInTheDocument()
+  })
+
+  it('renders unknown usage as a dash instead of zero when the trend query fails', async () => {
+    useAuthStore.getState().auth.setUser({
+      id: 1,
+      username: 'offline-user',
+      role: 1,
+      quota: 1000000,
+      used_quota: 1000,
+      request_count: 7,
+    })
+    vi.spyOn(api, 'get').mockImplementation(async (url) => {
+      if (url === '/api/status') {
+        return { data: { data: { display_in_currency: false } } }
+      }
+      if (url === '/api/data/self') {
+        throw new Error('network down')
+      }
+      throw new Error(`Unexpected overview request: ${url}`)
+    })
+
+    renderSummaryCards()
+
+    expect(await screen.findByText('Last 24h usage')).toBeVisible()
+    expect((await screen.findAllByText('—')).length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('Healthy')).toBeVisible()
+  })
+
+  it.each([
+    ['en', '1,234,567'],
+    ['zh', '1,234,567'],
+    ['zh-TW', '1,234,567'],
+    ['ja', '1,234,567'],
+    ['fr', '1 234 567'],
+    ['ru', '1 234 567'],
+    ['vi', '1.234.567'],
+    ['xx-YY', '1,234,567'],
+  ])('formats the request counter with the %s locale', async (language, expected) => {
+    useAuthStore.getState().auth.setUser({
+      id: 1,
+      username: 'locale-user',
+      role: 1,
+      quota: 1000000,
+      used_quota: 1000,
+      request_count: 1234567,
+    })
+    // A language only resolves once it has a resource bundle, mirroring the
+    // production locale files.
+    i18next.addResourceBundle(language, 'translation', {})
+    await i18next.changeLanguage(language)
+
+    try {
+      renderSummaryCards()
+      expect(await screen.findByText(expected)).toBeVisible()
+    } finally {
+      await i18next.changeLanguage('en')
+      i18next.removeResourceBundle(language, 'translation')
+    }
   })
 })

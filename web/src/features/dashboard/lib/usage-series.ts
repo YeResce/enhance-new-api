@@ -16,6 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { TFunction } from 'i18next'
+
+import { formatNumber } from '@/lib/format'
+
 import type { ArcoTagTone } from '@/components/arco'
 
 import type { QuotaDataItem } from '../types'
@@ -82,6 +86,26 @@ export function buildBalanceSeries(
 
 export function sumBucketQuota(buckets: UsageBucket[]): number {
   return buckets.reduce((total, bucket) => total + bucket.quota, 0)
+}
+
+/**
+ * Plain-language runway for the balance cards. Callers pass the translated
+ * function and resolved Intl locale so the text follows the active language.
+ */
+export function describeRunway(
+  runwayDays: number | null,
+  remainQuota: number,
+  t: TFunction,
+  locale: Intl.LocalesArgument
+): string {
+  if (runwayDays === null) {
+    return remainQuota <= 0 ? t('Balance depleted') : t('No recent usage')
+  }
+  if (runwayDays < 1) return t('Less than 1 day left')
+  if (runwayDays > 999) return t('{{days}}+ days', { days: 999 })
+  return t('~{{days}} days', {
+    days: formatNumber(Math.floor(runwayDays), locale),
+  })
 }
 
 export type HealthLevel = 'healthy' | 'caution' | 'critical'

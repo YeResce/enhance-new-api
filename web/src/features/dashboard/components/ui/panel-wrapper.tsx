@@ -20,6 +20,7 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ArcoCard } from '@/components/arco'
+import { ErrorState } from '@/components/error-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 
@@ -30,7 +31,11 @@ interface PanelWrapperProps {
   loading?: boolean
   empty?: boolean
   emptyMessage?: string
-  /** Height reserved for the loading and empty states. */
+  /** A failed request shows an inline error with a retry action. */
+  error?: boolean
+  errorDescription?: string
+  onRetry?: () => void
+  /** Height reserved for the loading, error and empty states. */
   height?: string
   className?: string
   contentClassName?: string
@@ -40,8 +45,8 @@ interface PanelWrapperProps {
 
 /**
  * Arco-framed panel used by the informational overview cards (API info,
- * announcements, FAQ, uptime). Owns the loading and empty states so each
- * caller only renders its list.
+ * announcements, FAQ, uptime). Owns the loading, error and empty states so
+ * each caller only renders its list.
  */
 export function PanelWrapper(props: PanelWrapperProps) {
   const { t } = useTranslation()
@@ -50,33 +55,39 @@ export function PanelWrapper(props: PanelWrapperProps) {
     !props.contentClassName && 'p-4',
     props.contentClassName
   )
+  const header = {
+    title: props.title,
+    description: props.description,
+    icon: props.icon,
+    extra: props.headerActions,
+    flush: true as const,
+    className: props.className,
+  }
 
   if (props.loading) {
     return (
-      <ArcoCard
-        title={props.title}
-        description={props.description}
-        icon={props.icon}
-        extra={props.headerActions}
-        flush
-        bodyClassName='p-4'
-        className={props.className}
-      >
+      <ArcoCard {...header} bodyClassName='p-4'>
         <Skeleton className={cn('w-full', height)} />
+      </ArcoCard>
+    )
+  }
+
+  if (props.error) {
+    return (
+      <ArcoCard {...header} bodyClassName='p-4'>
+        <ErrorState
+          title={t('Failed to load data')}
+          description={props.errorDescription}
+          onRetry={props.onRetry}
+          className='min-h-40'
+        />
       </ArcoCard>
     )
   }
 
   if (props.empty) {
     return (
-      <ArcoCard
-        title={props.title}
-        description={props.description}
-        icon={props.icon}
-        extra={props.headerActions}
-        flush
-        className={props.className}
-      >
+      <ArcoCard {...header}>
         <div
           className={cn(
             'text-muted-foreground flex items-center justify-center text-sm',
@@ -90,14 +101,7 @@ export function PanelWrapper(props: PanelWrapperProps) {
   }
 
   return (
-    <ArcoCard
-      title={props.title}
-      description={props.description}
-      icon={props.icon}
-      extra={props.headerActions}
-      flush
-      className={props.className}
-    >
+    <ArcoCard {...header}>
       <div className={cn('flex min-w-0 flex-col', bodyClassName)}>
         {props.children}
       </div>

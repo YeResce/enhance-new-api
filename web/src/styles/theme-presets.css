@@ -410,6 +410,9 @@ For commercial licensing, please contact support@quantumnous.com
   --overview-accent-1: var(--chart-1);
   --overview-accent-2: var(--chart-2);
   --overview-accent-3: var(--chart-3);
+  /* The page canvas follows the preset's own background instead of the Arco
+   * gray, so preset surfaces stay coherent across every section page. */
+  --canvas: var(--background);
 }
 
 /* ── Semantic surface bridge ──────────────────────────────────────────── */

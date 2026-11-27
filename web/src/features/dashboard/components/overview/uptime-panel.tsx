@@ -17,8 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Activity, RotateCw } from 'lucide-react'
-import { memo, useEffect, useState } from 'react'
+import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useQuery } from '@tanstack/react-query'
 
 import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
@@ -28,71 +29,39 @@ import type {
   UptimeGroupResult,
   UptimeMonitor,
 } from '@/features/dashboard/types'
+import { requireServerSuccess } from '@/lib/server-error-message'
+import { formatUptimePct } from '@/features/performance-metrics/lib/format'
 import { cn } from '@/lib/utils'
 
 import { PanelWrapper } from '../ui/panel-wrapper'
 
+// Status colors follow the theme so dots respect dark mode and color presets.
 const STATUS_COLOR_MAP: Record<number, string> = {
-  1: 'bg-emerald-500',
-  0: 'bg-red-500',
-  2: 'bg-amber-500',
-  3: 'bg-blue-500',
+  1: 'bg-success',
+  0: 'bg-destructive',
+  2: 'bg-warning',
+  3: 'bg-info',
 }
-const DEFAULT_STATUS_COLOR = 'bg-muted-foreground/40'
+const DEFAULT_STATUS_COLOR = 'bg-muted-foreground'
 
 const StatusDot = memo(function StatusDot(props: { status: number }) {
   const color = STATUS_COLOR_MAP[props.status] ?? DEFAULT_STATUS_COLOR
-  return <span className={cn('inline-block size-2 rounded-full', color)} />
+  return (
+    <span
+      className={cn('inline-block size-2 rounded-full', color)}
+      aria-hidden='true'
+    />
+  )
 })
 
 export function UptimePanel() {
   const { t } = useTranslation()
-  const [groups, setGroups] = useState<UptimeGroupResult[]>([])
-  const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
-
-  useEffect(() => {
-    const abortController = new AbortController()
-
-    void getUptimeStatus()
-      .then((res) => {
-        if (abortController.signal.aborted) return
-        setGroups(res?.data || [])
-      })
-      .catch(() => {
-        if (abortController.signal.aborted) return
-        setGroups([])
-      })
-      .finally(() => {
-        if (!abortController.signal.aborted) {
-          setLoading(false)
-        }
-      })
-
-    return () => {
-      abortController.abort()
-    }
-  }, [])
-
-  const handleRefresh = () => {
-    const abortController = new AbortController()
-    setRefreshing(true)
-
-    void getUptimeStatus()
-      .then((res) => {
-        if (abortController.signal.aborted) return
-        setGroups(res?.data || [])
-      })
-      .catch(() => {
-        if (abortController.signal.aborted) return
-        setGroups([])
-      })
-      .finally(() => {
-        if (!abortController.signal.aborted) {
-          setRefreshing(false)
-        }
-      })
-  }
+  const query = useQuery({
+    queryKey: ['dashboard', 'overview', 'uptime'],
+    queryFn: async () => requireServerSuccess(await getUptimeStatus()).data ?? [],
+    staleTime: 60 * 1000,
+  })
+  const groups: UptimeGroupResult[] = query.data ?? []
 
   return (
     <PanelWrapper
@@ -103,7 +72,10 @@ export function UptimePanel() {
         </IconBadge>
       }
       description={t('Grouped monitor status from Uptime Kuma')}
-      loading={loading}
+      loading={query.isPending}
+      error={query.isError}
+      errorDescription={t('Monitor availability cannot be checked right now.')}
+      onRetry={() => void query.refetch()}
       empty={!groups.length}
       emptyMessage={t('No uptime monitoring configured')}
       height='h-80'
@@ -112,13 +84,14 @@ export function UptimePanel() {
         <Button
           variant='ghost'
           size='sm'
-          onClick={handleRefresh}
-          disabled={refreshing}
+          onClick={() => void query.refetch()}
+          disabled={query.isFetching}
           className='size-7 p-0'
+          aria-label={t('Refresh')}
         >
           <RotateCw
-            className={cn('size-3.5', refreshing && 'animate-spin')}
-            aria-label={t('Refresh')}
+            className={cn('size-3.5', query.isFetching && 'animate-spin')}
+            aria-hidden='true'
           />
         </Button>
       }
@@ -132,7 +105,7 @@ export function UptimePanel() {
                   <h4 className='text-muted-foreground text-xs font-semibold tracking-wider uppercase'>
                     {group.categoryName}
                   </h4>
-                  <span className='text-muted-foreground/40 font-mono text-xs tabular-nums'>
+                  <span className='text-muted-foreground font-mono text-xs tabular-nums'>
                     {group.monitors?.length || 0}
                   </span>
                 </div>
@@ -155,13 +128,13 @@ export function UptimePanel() {
                       <StatusDot status={monitor.status} />
                       <span className='truncate text-sm'>{monitor.name}</span>
                       {monitor.group && (
-                        <span className='text-muted-foreground/40 shrink-0 text-xs'>
+                        <span className='text-muted-foreground shrink-0 text-xs'>
                           ({monitor.group})
                         </span>
                       )}
                     </div>
                     <span className='text-foreground shrink-0 font-mono text-sm font-semibold tabular-nums'>
-                      {((monitor.uptime ?? 0) * 100).toFixed(2)}%
+                      {formatUptimePct((monitor.uptime ?? 0) * 100)}
                     </span>
                   </div>
                 )

@@ -56,11 +56,11 @@ export function ApiInfoItemComponent(props: ApiInfoItemProps) {
             <span className='font-mono text-sm font-semibold'>
               {item.route}
             </span>
-            <span className='text-muted-foreground/60 hidden truncate text-xs md:inline'>
+            <span className='text-muted-foreground hidden truncate text-xs md:inline'>
               {item.description}
             </span>
           </div>
-          <span className='text-muted-foreground/40 truncate font-mono text-xs'>
+          <span className='text-muted-foreground truncate font-mono text-xs'>
             {item.url}
           </span>
         </div>
@@ -100,9 +100,11 @@ export function ApiInfoItemComponent(props: ApiInfoItemProps) {
             disabled={status.testing}
             className='size-7 p-0'
             title={t('Test Latency')}
+            aria-label={t('Test Latency')}
           >
             <Zap
               className={cn('size-3.5', status.testing && 'animate-pulse')}
+              aria-hidden='true'
             />
           </Button>
 
@@ -112,8 +114,9 @@ export function ApiInfoItemComponent(props: ApiInfoItemProps) {
             onClick={() => openExternalSpeedTest(item.url)}
             className='hidden size-7 p-0 sm:inline-flex'
             title={t('External Speed Test')}
+            aria-label={t('External Speed Test')}
           >
-            <Gauge className='size-3.5' />
+            <Gauge className='size-3.5' aria-hidden='true' />
           </Button>
 
           <CopyButton
@@ -131,9 +134,10 @@ export function ApiInfoItemComponent(props: ApiInfoItemProps) {
             size='sm'
             className='hidden size-7 p-0 sm:inline-flex'
             title={t('Open in New Tab')}
+            aria-label={t('Open in New Tab')}
             render={<a href={item.url} target='_blank' rel='noreferrer' />}
           >
-            <ExternalLink className='size-3.5' />
+            <ExternalLink className='size-3.5' aria-hidden='true' />
           </Button>
         </div>
       </div>

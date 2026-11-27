@@ -22,6 +22,8 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ArcoCard } from '@/components/arco'
+import { ErrorState } from '@/components/error-state'
+import { IconBadge } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { getDashboardPerfMetricsSummary } from '@/features/performance-metrics/api'
 import {
@@ -47,7 +49,6 @@ export function PerformanceHealthPanel() {
         await getDashboardPerfMetricsSummary(PERFORMANCE_WINDOW_HOURS)
       ),
     staleTime: 60 * 1000,
-    retry: false,
   })
 
   const models = useMemo(
@@ -63,13 +64,22 @@ export function PerformanceHealthPanel() {
       title={t('Performance health')}
       description={t('Performance metrics for the last 24 hours')}
       icon={
-        <span className='bg-success/10 text-success flex size-7 items-center justify-center rounded-md'>
-          <HeartPulse className='size-3.5' aria-hidden='true' />
-        </span>
+        <IconBadge tone='success' size='sm'>
+          <HeartPulse />
+        </IconBadge>
       }
       bodyClassName='gap-3'
     >
-      <div className='grid grid-cols-1 gap-2 sm:grid-cols-3'>
+      {metricsQuery.isError ? (
+        <ErrorState
+          title={t('Failed to load performance health')}
+          description={t('Routing health is shown once the data loads.')}
+          onRetry={() => void metricsQuery.refetch()}
+          className='min-h-40'
+        />
+      ) : (
+        <>
+          <div className='grid grid-cols-1 gap-2 sm:grid-cols-3'>
         <MetricCell
           icon={HeartPulse}
           label={t('Success rate')}
@@ -136,6 +146,8 @@ export function PerformanceHealthPanel() {
             </div>
           </div>
         )
+      )}
+        </>
       )}
     </ArcoCard>
   )

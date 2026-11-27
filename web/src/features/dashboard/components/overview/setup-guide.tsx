@@ -20,233 +20,31 @@ import { Link } from '@tanstack/react-router'
 import {
   ChevronDown,
   ChevronUp,
-  CircleCheck,
-  Copy,
   KeyRound,
   ListChecks,
-  TerminalSquare,
-  type LucideIcon,
 } from 'lucide-react'
-import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
 import { ArcoCard } from '@/components/arco'
 import { Button } from '@/components/ui/button'
-import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
-import { fetchTokenKey } from '@/features/keys/api'
-import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
-import { handleServerError } from '@/lib/handle-server-error'
-import { cn } from '@/lib/utils'
 
-import { buildCurlCommand } from '../../lib/setup-guide'
+import { SetupGuideStepRow } from './setup-guide-step-row'
+import { SetupRequestPreview } from './setup-guide-request-preview'
+import { SetupSignalList } from './setup-guide-signals'
+import type {
+  SetupQuickAction,
+  SetupRequestExample,
+  SetupSignal,
+  SetupStep,
+} from './setup-guide-types'
 
-export type SetupActionPath =
-  | '/keys'
-  | '/channels'
-  | '/usage-logs'
-  | '/wallet'
-  | '/playground'
-  | '/pricing'
-
-export interface SetupStep {
-  title: string
-  description: string
-  to: SetupActionPath
-  icon: LucideIcon
-  completed: boolean
-}
-
-export interface SetupQuickAction {
-  title: string
-  to: SetupActionPath
-  icon: LucideIcon
-}
-
-export interface SetupRequestExample {
-  endpoint: string
-  model: string
-  keyName: string
-  keyId?: number
-  displayKey: string
-  ready: boolean
-}
-
-export interface SetupSignal {
-  label: string
-  value: string
-  icon: LucideIcon
-  tone: IconBadgeTone
-}
-
-function StepRow(props: {
-  step: SetupStep
-  index: number
-  isLast: boolean
-}) {
-  const StepIcon = props.step.icon
-
-  return (
-    <li className='relative flex gap-3'>
-      {!props.isLast && (
-        <span
-          className='bg-border absolute top-8 bottom-0 left-[13px] w-px'
-          aria-hidden='true'
-        />
-      )}
-      <span
-        className={cn(
-          'relative z-10 mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
-          props.step.completed
-            ? 'bg-success/10 text-success'
-            : 'bg-muted text-muted-foreground'
-        )}
-        aria-hidden='true'
-      >
-        {props.step.completed ? (
-          <CircleCheck className='size-4' />
-        ) : (
-          props.index + 1
-        )}
-      </span>
-
-      <Link
-        to={props.step.to}
-        className='group hover:border-primary/40 hover:bg-primary/[0.03] focus-visible:ring-ring/60 flex min-w-0 flex-1 items-center gap-2.5 rounded-md border border-transparent px-2 py-1.5 transition-colors outline-none focus-visible:ring-2'
-      >
-        <span className='flex min-w-0 flex-1 flex-col'>
-          <span className='text-foreground group-hover:text-primary truncate text-sm font-medium transition-colors'>
-            {props.step.title}
-          </span>
-          <span className='text-muted-foreground truncate text-xs'>
-            {props.step.description}
-          </span>
-        </span>
-        <StepIcon
-          className='text-muted-foreground/70 size-4 shrink-0'
-          aria-hidden='true'
-        />
-      </Link>
-    </li>
-  )
-}
-
-function RequestPreview(props: { example: SetupRequestExample }) {
-  const { t } = useTranslation()
-  const [isCopying, setIsCopying] = useState(false)
-  const { copyToClipboard } = useCopyToClipboard({ notify: false })
-  const previewCurl = buildCurlCommand({
-    endpoint: props.example.endpoint,
-    apiKey: props.example.displayKey,
-    model: props.example.model,
-  })
-
-  const handleCopyRequest = async () => {
-    if (!props.example.keyId || isCopying) return
-
-    setIsCopying(true)
-    try {
-      const result = await fetchTokenKey(props.example.keyId)
-      const key = result.success && result.data?.key ? result.data.key : ''
-      if (!key) {
-        handleServerError(result, t('Failed to copy to clipboard'))
-        return
-      }
-
-      const copied = await copyToClipboard(
-        buildCurlCommand({
-          endpoint: props.example.endpoint,
-          apiKey: `sk-${key}`,
-          model: props.example.model,
-        })
-      )
-      if (copied) {
-        toast.success(t('Copied to clipboard'))
-      } else {
-        toast.error(t('Failed to copy to clipboard'))
-      }
-    } catch (error) {
-      handleServerError(error, t('Failed to copy to clipboard'))
-    } finally {
-      setIsCopying(false)
-    }
-  }
-
-  return (
-    <div className='flex min-w-0 flex-col gap-2'>
-      <div className='flex items-center justify-between gap-2'>
-        <span className='flex min-w-0 items-center gap-1.5'>
-          <TerminalSquare
-            className='text-muted-foreground size-3.5 shrink-0'
-            aria-hidden='true'
-          />
-          <span className='text-foreground truncate text-xs font-semibold'>
-            {t('First API request')}
-          </span>
-        </span>
-        {props.example.ready ? (
-          <Button
-            variant='outline'
-            size='xs'
-            disabled={isCopying}
-            onClick={handleCopyRequest}
-            aria-label={t('Copy ready-to-run curl')}
-          >
-            <Copy data-icon='inline-start' />
-            {isCopying ? t('Loading') : t('Copy')}
-          </Button>
-        ) : (
-          <Button
-            variant='outline'
-            size='xs'
-            render={<Link to='/keys' />}
-          >
-            {t('Create API Key')}
-          </Button>
-        )}
-      </div>
-
-      <div className='bg-muted text-muted-foreground max-h-40 min-w-0 overflow-auto rounded-md border p-2.5 font-mono text-[11px] leading-relaxed'>
-        <pre className='whitespace-pre'>{previewCurl}</pre>
-      </div>
-
-      <div className='text-muted-foreground truncate text-xs'>
-        {props.example.ready
-          ? `${props.example.keyName} · ${props.example.model}`
-          : t('Create an API key to unlock the real request')}
-      </div>
-    </div>
-  )
-}
-
-function SignalList(props: { signals: SetupSignal[] }) {
-  return (
-    <dl className='border-border/70 divide-border/70 flex flex-col divide-y rounded-md border'>
-      {props.signals.map((signal) => {
-        const Icon = signal.icon
-
-        return (
-          <div
-            key={signal.label}
-            className='flex items-center justify-between gap-3 px-2.5 py-2'
-          >
-            <dt className='flex min-w-0 items-center gap-2'>
-              <IconBadge tone={signal.tone} size='xs'>
-                <Icon />
-              </IconBadge>
-              <span className='text-muted-foreground truncate text-xs'>
-                {signal.label}
-              </span>
-            </dt>
-            <dd className='text-foreground max-w-[55%] truncate text-xs font-medium'>
-              {signal.value}
-            </dd>
-          </div>
-        )
-      })}
-    </dl>
-  )
-}
+export type {
+  SetupActionPath,
+  SetupQuickAction,
+  SetupRequestExample,
+  SetupSignal,
+  SetupStep,
+} from './setup-guide-types'
 
 interface SetupGuideCardProps {
   id: string
@@ -300,7 +98,7 @@ export function SetupGuideCard(props: SetupGuideCardProps) {
 
           <ol className='flex flex-col gap-1.5'>
             {props.steps.map((step, index) => (
-              <StepRow
+              <SetupGuideStepRow
                 key={step.title}
                 step={step}
                 index={index}
@@ -332,8 +130,8 @@ export function SetupGuideCard(props: SetupGuideCardProps) {
         </div>
 
         <div className='bg-muted/40 border-border/70 flex min-w-0 flex-col gap-3 border-t p-4 xl:border-t-0 xl:border-l'>
-          <RequestPreview example={props.example} />
-          <SignalList signals={props.signals} />
+          <SetupRequestPreview example={props.example} />
+          <SetupSignalList signals={props.signals} />
         </div>
       </div>
     </ArcoCard>
