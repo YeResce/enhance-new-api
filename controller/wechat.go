@@ -88,7 +88,8 @@ func WeChatAuth(c *gin.Context) {
 			user.Status = common.UserStatusEnabled
 			user.SetRegistrationContext(c.ClientIP(), c.Request.UserAgent(), "")
 			event := model.NewRegistrationAbuseEvent("oauth_register", c.ClientIP(), c.Request.UserAgent(), "", "")
-			defer recordRegistrationAbuseEvent(&event)
+			var decision service.RegistrationDecision
+			defer func() { recordRegistrationAbuseEvent(&event, decision) }()
 			decision, allowed := checkRegistrationAbuse(c, &event, "", true)
 			if !allowed {
 				common.ApiErrorT(c, registrationFailure)

@@ -115,15 +115,20 @@ func EvaluateRegistrationRisk(event model.RegistrationAbuseEvent, honeypot strin
 		decision.CustomRules = &result
 		decision.CustomRuleRevision = rules.Revision
 		if result.Mode == "enforce" {
-			decision.Reject = result.Reject
-			decision.RequireTurnstile = result.Challenge
+			decision.Reject = decision.Reject || result.Reject
+			decision.RequireTurnstile = decision.RequireTurnstile || result.Challenge
 			decision.Ineligible = decision.Ineligible || result.DenyInvitation
 			decision.Score = min(100, decision.Score+result.AddedScore)
-			if result.Reject || result.Challenge || result.DenyInvitation || result.AddedScore > 0 {
-				decision.Reason = "custom_rule"
-			}
-			if result.DenyInvitation && event.Action == "verification" {
-				decision.Reason = "custom_rule_deny"
+			// A built-in reason such as "honeypot" stays: candidate tracking and
+			// abuse alerts read it, and custom rules never weaken built-in
+			// protection. Custom hits stay visible through their own audit rows.
+			if decision.Reason == "" {
+				switch {
+				case result.DenyInvitation && event.Action == "verification":
+					decision.Reason = "custom_rule_deny"
+				case result.Reject || result.Challenge || result.DenyInvitation || result.AddedScore > 0:
+					decision.Reason = "custom_rule"
+				}
 			}
 		}
 	}

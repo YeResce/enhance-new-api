@@ -51,9 +51,9 @@ func GetStatus(c *gin.Context) {
 	data := gin.H{
 		"version":                     common.Version,
 		"start_time":                  common.StartTime,
-		"registration_fingerprint": operation_setting.GetRegistrationAbuseSetting().Enabled,
-		"registration_risk_check": operation_setting.GetRegistrationAbuseSetting().Enabled && operation_setting.GetRegistrationAbuseSetting().RiskEnabled,
-		"registration_honeypot": operation_setting.GetRegistrationAbuseSetting().Enabled && operation_setting.GetRegistrationAbuseSetting().HoneypotEnabled,
+		"registration_fingerprint":    operation_setting.GetRegistrationAbuseSetting().Enabled,
+		"registration_risk_check":     operation_setting.GetRegistrationAbuseSetting().Enabled && operation_setting.GetRegistrationAbuseSetting().RiskEnabled,
+		"registration_honeypot":       operation_setting.GetRegistrationAbuseSetting().Enabled && operation_setting.GetRegistrationAbuseSetting().HoneypotEnabled,
 		"email_verification":          common.EmailVerificationEnabled,
 		"github_oauth":                common.GitHubOAuthEnabled,
 		"github_client_id":            common.GitHubClientId,
@@ -221,9 +221,13 @@ func GetHomePageContent(c *gin.Context) {
 }
 
 func SendEmailVerification(c *gin.Context) {
-	event:=model.NewRegistrationAbuseEvent("verification",c.ClientIP(),c.Request.UserAgent(),c.Query("email"),c.Query("device_fingerprint"))
-	defer recordRegistrationAbuseEvent(&event)
-	if _,allowed:=checkRegistrationAbuse(c,&event,c.Query("contact_note"),false); !allowed { return }
+	event := model.NewRegistrationAbuseEvent("verification", c.ClientIP(), c.Request.UserAgent(), c.Query("email"), c.Query("device_fingerprint"))
+	var decision service.RegistrationDecision
+	defer func() { recordRegistrationAbuseEvent(&event, decision) }()
+	decision, allowed := checkRegistrationAbuse(c, &event, c.Query("contact_note"), false)
+	if !allowed {
+		return
+	}
 	email, err := service.ValidateAccountEmail(c.Query("email"))
 	if err != nil {
 		writeSecurityOperationError(c, err)
@@ -248,11 +252,11 @@ func SendEmailVerification(c *gin.Context) {
 		i18n.T(c, i18n.MsgEmailVerificationValidity, map[string]any{"Minutes": common.VerificationValidMinutes}))
 	err = common.SendEmail(subject, email, content)
 	if err != nil {
-		common.ConsumeCodeWithKey(email,code,common.EmailVerificationPurpose)
+		common.ConsumeCodeWithKey(email, code, common.EmailVerificationPurpose)
 		common.ApiError(c, err)
 		return
 	}
-	event.Outcome="sent"
+	event.Outcome = "sent"
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",

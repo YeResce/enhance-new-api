@@ -61,7 +61,13 @@ func ParseCustomRuleDocument(raw string) (*CustomRuleState, error) {
 			return nil, common.NewMessage("Invalid custom rule configuration")
 		}
 	}
-	return &CustomRuleState{Document: CustomRuleDocument{Policy: compiled.Policy, Layout: layout}, Revision: fmt.Sprintf("%x", sha256.Sum256([]byte(raw))), Compiled: compiled}, nil
+	return &CustomRuleState{Document: CustomRuleDocument{Policy: compiled.Policy, Layout: layout}, Revision: customRuleRevision(raw), Compiled: compiled}, nil
+}
+
+// customRuleRevision identifies the exact stored bytes, so identical content
+// always carries the same revision.
+func customRuleRevision(raw string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(raw)))
 }
 
 func CurrentCustomRules() *CustomRuleState {
@@ -77,11 +83,10 @@ func CurrentCustomRules() *CustomRuleState {
 func applyCustomRules(raw string) error {
 	state, err := ParseCustomRuleDocument(raw)
 	if err != nil {
-		state = CurrentCustomRules()
-		copy := *state
-		copy.LoadError = err
-		copy.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(raw)))
-		customRuleState.Store(&copy)
+		failed := *CurrentCustomRules()
+		failed.LoadError = err
+		failed.Revision = customRuleRevision(raw)
+		customRuleState.Store(&failed)
 		return err
 	}
 	customRuleState.Store(state)
@@ -109,7 +114,7 @@ func SaveCustomRules(document CustomRuleDocument, revision string) (*CustomRuleS
 		if err := lockForUpdate(tx).Where(&Option{Key: registrationrule.OptionKey}).First(&row).Error; err != nil {
 			return err
 		}
-		currentRevision := fmt.Sprintf("%x", sha256.Sum256([]byte(row.Value)))
+		currentRevision := customRuleRevision(row.Value)
 		if revision != currentRevision {
 			return ErrCustomRuleConflict
 		}

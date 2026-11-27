@@ -520,7 +520,8 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 	user.SetRegistrationContext(c.ClientIP(), c.Request.UserAgent(), "")
 	event := model.NewRegistrationAbuseEvent("oauth_register", c.ClientIP(), c.Request.UserAgent(), user.Email, "")
 	event.InviterID = inviterId
-	defer recordRegistrationAbuseEvent(&event)
+	var decision service.RegistrationDecision
+	defer func() { recordRegistrationAbuseEvent(&event, decision) }()
 	decision, allowed := checkRegistrationAbuse(c, &event, "", true)
 	if !allowed {
 		return nil, nil, errors.New(registrationFailure)

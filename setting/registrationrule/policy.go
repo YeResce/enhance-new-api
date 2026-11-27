@@ -1,6 +1,7 @@
 package registrationrule
 
 import (
+	"encoding/hex"
 	"fmt"
 	"math"
 	"net/netip"
@@ -48,18 +49,20 @@ type Field struct {
 	Operators []string `json:"operators"`
 }
 
+var fields = []Field{
+	{"ip", "ip", []string{"eq", "in_cidr"}}, {"ip_prefix", "text", []string{"eq"}},
+	{"user_agent", "text", []string{"eq", "neq", "contains", "prefix", "suffix", "regex"}},
+	{"email_domain", "text", []string{"eq", "neq", "contains", "prefix", "suffix", "regex"}},
+	{"fingerprint", "text", []string{"eq"}},
+	{"fingerprint_present", "boolean", []string{"eq"}}, {"device_seen", "boolean", []string{"eq"}},
+	{"mailbox_registered", "boolean", []string{"eq"}}, {"honeypot_filled", "boolean", []string{"eq"}},
+	{"subnet_registrations_1h", "number", []string{"eq", "neq", "gt", "gte", "lt", "lte"}},
+	{"verification_age_seconds", "number", []string{"eq", "neq", "gt", "gte", "lt", "lte"}},
+	{"builtin_score", "number", []string{"eq", "neq", "gt", "gte", "lt", "lte"}},
+}
+
 func Fields() []Field {
-	text := []string{"eq", "neq", "contains", "prefix", "suffix", "regex"}
-	numbers := []string{"eq", "neq", "gt", "gte", "lt", "lte"}
-	booleans := []string{"eq"}
-	return []Field{
-		{"ip", "ip", []string{"eq", "in_cidr"}}, {"ip_prefix", "text", []string{"eq"}},
-		{"user_agent", "text", text}, {"email_domain", "text", text}, {"fingerprint", "text", []string{"eq"}},
-		{"fingerprint_present", "boolean", booleans}, {"device_seen", "boolean", booleans},
-		{"mailbox_registered", "boolean", booleans}, {"honeypot_filled", "boolean", booleans},
-		{"subnet_registrations_1h", "number", numbers}, {"verification_age_seconds", "number", numbers},
-		{"builtin_score", "number", numbers},
-	}
+	return fields
 }
 
 type compiledCondition struct {
@@ -199,6 +202,10 @@ func Compile(raw string) (*Compiled, error) {
 		if err != nil {
 			return nil, fmt.Errorf("rules[%d].when: %w", i, err)
 		}
+		// The policy keeps the normalized conditions, so what is stored and
+		// shown to the administrator is exactly what runs.
+		rule.When = condition.condition
+		compiled.Policy.Rules[i] = rule
 		compiled.rules = append(compiled.rules, compiledRule{rule: rule, condition: condition})
 	}
 	return compiled, nil
@@ -230,16 +237,20 @@ func compileCondition(raw common.RawMessage, depth int, nodes *int, scope string
 			}
 			compiled.children = append(compiled.children, nested)
 		}
+		compiled.condition.Children = nil
+		for _, nested := range compiled.children {
+			compiled.condition.Children = append(compiled.condition.Children, nested.condition)
+		}
 		return compiled, nil
 	}
 	if c.Kind != "compare" || len(c.Children) != 0 {
 		return compiled, fmt.Errorf("unknown condition block")
 	}
-	index := slices.IndexFunc(Fields(), func(field Field) bool { return field.Name == c.Field })
+	index := slices.IndexFunc(fields, func(field Field) bool { return field.Name == c.Field })
 	if index < 0 {
 		return compiled, fmt.Errorf("unknown field")
 	}
-	field := Fields()[index]
+	field := fields[index]
 	if !slices.Contains(field.Operators, c.Op) {
 		return compiled, fmt.Errorf("unsupported operator")
 	}
@@ -279,12 +290,30 @@ func compileCondition(raw common.RawMessage, depth int, nodes *int, scope string
 			}
 			compiled.prefix = prefix.Masked()
 		}
-		if c.Field == "ip" && c.Op == "eq" {
+		switch {
+		case c.Field == "ip" && c.Op == "eq":
 			addr, err := netip.ParseAddr(value)
 			if err != nil {
 				return compiled, fmt.Errorf("invalid IP")
 			}
 			compiled.value = addr.Unmap().String()
+		case c.Field == "ip_prefix":
+			// Subnets seen at runtime are always masked (/24, /64). An unmasked
+			// or malformed value could be saved but would never match.
+			prefix, err := netip.ParsePrefix(value)
+			if err != nil || prefix.Addr().Is4In6() {
+				return compiled, fmt.Errorf("invalid subnet")
+			}
+			compiled.value = prefix.Masked().String()
+		case c.Field == "fingerprint":
+			// Fingerprints are SHA-256 digests, lowercased when observed.
+			if decoded, err := hex.DecodeString(value); err != nil || len(decoded) != 32 {
+				return compiled, fmt.Errorf("invalid device fingerprint")
+			}
+			compiled.value = strings.ToLower(value)
+		}
+		if normalized, err := common.Marshal(compiled.value); err == nil {
+			compiled.condition.Value = common.RawMessage(normalized)
 		}
 	}
 	return compiled, nil

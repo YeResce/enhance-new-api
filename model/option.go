@@ -203,6 +203,11 @@ func LoadOptionsFromDatabase() error {
 	defer requestPolicyOptionMutex.Unlock()
 	passkeyOptionMutex.Lock()
 	defer passkeyOptionMutex.Unlock()
+	// SaveCustomRules stores its snapshot after committing. Reading and
+	// applying the stored value must not interleave with that, or a sync that
+	// read the previous row would restore it on the node that just saved.
+	customRuleMutex.Lock()
+	defer customRuleMutex.Unlock()
 	options, err := AllOption()
 	if err != nil {
 		return err
@@ -400,6 +405,14 @@ func updateOptionMap(key string, value string) (err error) {
 	if key == registrationrule.OptionKey {
 		common.OptionMapRWMutex.Lock()
 		defer common.OptionMapRWMutex.Unlock()
+		// Sync runs on a timer: rules that did not change are not parsed and
+		// their expressions are not compiled again on every tick.
+		if state := customRuleState.Load(); state != nil && state.Revision == customRuleRevision(value) {
+			if state.LoadError == nil {
+				common.OptionMap[key] = value
+			}
+			return state.LoadError
+		}
 		if err := applyCustomRules(value); err != nil {
 			return err
 		}

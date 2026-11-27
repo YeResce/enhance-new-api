@@ -70,21 +70,6 @@ func checkRegistrationAbuse(c *gin.Context, event *model.RegistrationAbuseEvent,
 		return decision, false
 	}
 	event.RiskScore, event.Reason = decision.Score, decision.Reason
-	if decision.CustomRules != nil {
-		for _, hit := range decision.CustomRules.Rules {
-			if !hit.Matched {
-				continue
-			}
-			entry := *event
-			entry.ID = 0
-			entry.Action = "custom_rule"
-			entry.Reason = hit.ID + "@" + decision.CustomRuleRevision[:12]
-			entry.Outcome = decision.CustomRules.Mode
-			if err := model.DB.Create(&entry).Error; err != nil {
-				common.SysError(common.LogText("custom rule audit failed: %s", err.Error()))
-			}
-		}
-	}
 	if decision.Reject {
 		event.Outcome = "rejected"
 		if !oauth {
@@ -110,7 +95,10 @@ func checkRegistrationAbuse(c *gin.Context, event *model.RegistrationAbuseEvent,
 	return decision, true
 }
 
-func recordRegistrationAbuseEvent(event *model.RegistrationAbuseEvent) {
+// recordRegistrationAbuseEvent stores the request audit once its outcome is
+// known, followed by one row per matched custom rule. Writing the rule rows
+// here keeps the inviter and user linkage of the main row.
+func recordRegistrationAbuseEvent(event *model.RegistrationAbuseEvent, decision service.RegistrationDecision) {
 	if !operation_setting.GetRegistrationAbuseSetting().Enabled {
 		return
 	}
@@ -120,6 +108,25 @@ func recordRegistrationAbuseEvent(event *model.RegistrationAbuseEvent) {
 	if err := model.DB.Create(event).Error; err != nil {
 		common.SysError(common.LogText("registration abuse audit failed: %s", err.Error()))
 		return
+	}
+	if decision.CustomRules != nil {
+		rows := make([]model.RegistrationAbuseEvent, 0, len(decision.CustomRules.Rules))
+		for _, hit := range decision.CustomRules.Rules {
+			if !hit.Matched {
+				continue
+			}
+			entry := *event
+			entry.ID = 0
+			entry.Action = "custom_rule"
+			entry.Reason = hit.ID + "@" + decision.CustomRuleRevision[:12]
+			entry.Outcome = decision.CustomRules.Mode
+			rows = append(rows, entry)
+		}
+		if len(rows) > 0 {
+			if err := model.DB.Create(&rows).Error; err != nil {
+				common.SysError(common.LogText("custom rule audit failed: %s", err.Error()))
+			}
+		}
 	}
 	if event.Reason == "honeypot" {
 		if err := model.RecordRegistrationCandidate(*event, operation_setting.GetRegistrationAbuseSetting().CandidateHits); err != nil {

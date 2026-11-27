@@ -237,7 +237,8 @@ func Register(c *gin.Context) {
 	user.Username = strings.TrimSpace(user.Username)
 	user.Email = model.NormalizeEmail(user.Email)
 	event := model.NewRegistrationAbuseEvent("register", c.ClientIP(), c.Request.UserAgent(), user.Email, request.Fingerprint)
-	defer recordRegistrationAbuseEvent(&event)
+	var decision service.RegistrationDecision
+	defer func() { recordRegistrationAbuseEvent(&event, decision) }()
 	decision, allowed := checkRegistrationAbuse(c, &event, request.ContactNote, false)
 	if !allowed {
 		return
