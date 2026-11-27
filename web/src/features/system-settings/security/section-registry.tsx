@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { CustomRules } from '@/features/custom-rules'
+
 import { RateLimitSection } from '../request-limits/rate-limit-section'
 import { SSRFSection } from '../request-limits/ssrf-section'
 import { TokenLimitSection } from '../request-limits/token-limit-section'
@@ -25,6 +27,11 @@ import { InviteRewardsManagement } from './invite-rewards-management'
 import { RegistrationAbuseSection } from './registration-abuse-section'
 
 const SECURITY_SECTIONS = [
+  {
+    id: 'custom-rules',
+    titleKey: 'Custom rules',
+    build: () => <CustomRules />,
+  },
   {
     id: 'registration-protection',
     titleKey: 'Registration protection',

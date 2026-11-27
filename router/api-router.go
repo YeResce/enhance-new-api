@@ -219,6 +219,9 @@ func SetApiRouter(router *gin.Engine) {
 		optionRoute.Use(middleware.RootAuth())
 		{
 			optionRoute.GET("/", controller.GetOptions)
+			optionRoute.GET("/custom_rules", middleware.DisableCache(), controller.GetCustomRules)
+			optionRoute.PUT("/custom_rules", middleware.CriticalRateLimit(), controller.SaveCustomRules)
+			optionRoute.POST("/custom_rules/preview", middleware.CriticalRateLimit(), controller.PreviewCustomRules)
 			optionRoute.GET("/request_policy", controller.GetRequestPolicy)
 			optionRoute.PATCH("/request_policy", controller.UpdateRequestPolicy)
 			optionRoute.PUT("/", controller.UpdateOption)

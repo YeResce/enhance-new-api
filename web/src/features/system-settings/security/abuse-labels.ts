@@ -24,6 +24,10 @@ export function useAbuseLabels() {
   return useMemo(
     () =>
       ({
+        custom_rule: t('Custom rules'),
+        custom_rule_deny: t('Custom rules'),
+        monitor: t('Observe only'),
+        enforce: t('Enforce rules'),
         pending: t('Pending'),
         qualified: t('Holding period'),
         granted: t('Granted'),

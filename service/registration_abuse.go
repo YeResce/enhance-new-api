@@ -3,24 +3,28 @@ package service
 import (
 	"context"
 	"fmt"
-	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/i18n"
-	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/relaykit/dto"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/registrationrule"
 )
 
 type RegistrationDecision struct {
-	Score            int
-	Ineligible       bool
-	RequireTurnstile bool
-	Reject           bool
-	Reason           string
+	Score              int
+	Ineligible         bool
+	RequireTurnstile   bool
+	Reject             bool
+	Reason             string
+	CustomRules        *registrationrule.Result
+	CustomRuleRevision string
 }
 
 // EvaluateRegistrationRisk applies the same server-observed signals to form and
@@ -61,7 +65,12 @@ func EvaluateRegistrationRisk(event model.RegistrationAbuseEvent, honeypot strin
 		}
 		decision.Ineligible = true
 	}
-	if !cfg.RiskEnabled {
+	rules := model.CurrentCustomRules()
+	if rules.LoadError != nil {
+		return decision, rules.LoadError
+	}
+	customEnabled := rules.Compiled.Policy.Enabled
+	if !cfg.RiskEnabled && !customEnabled {
 		return decision, nil
 	}
 	now := common.GetTimestamp()
@@ -69,31 +78,54 @@ func EvaluateRegistrationRisk(event model.RegistrationAbuseEvent, honeypot strin
 	if err != nil {
 		return decision, err
 	}
-	if disposable {
-		decision.Score += 3
+	if signals.VerificationIneligible {
+		decision.Ineligible = true
 	}
-	if !oauth && event.Fingerprint == "" {
-		decision.Score += 6
-	}
-	if signals.FingerprintUser != nil {
-		decision.Score += 3
-		previous := model.NewRegistrationAbuseEvent("", signals.FingerprintUser.RegistrationIP, signals.FingerprintUser.RegistrationUA, "", event.Fingerprint)
-		if previous.IPPrefix != event.IPPrefix || previous.UserAgent != event.UserAgent {
+	if cfg.RiskEnabled {
+		if disposable {
+			decision.Score += 3
+		}
+		if !oauth && event.Fingerprint == "" {
+			decision.Score += 6
+		}
+		if signals.FingerprintUser != nil {
+			decision.Score += 3
+			previous := model.NewRegistrationAbuseEvent("", signals.FingerprintUser.RegistrationIP, signals.FingerprintUser.RegistrationUA, "", event.Fingerprint)
+			if previous.IPPrefix != event.IPPrefix || previous.UserAgent != event.UserAgent {
+				decision.Score += 3
+			}
+		}
+		if signals.SubnetRegistrations >= int64(cfg.SubnetRiskCount) {
+			decision.Score += 3
+		}
+		if cfg.NormalizeEmailAliases && signals.MailboxRegistrations > 0 {
+			decision.Score += 6
+		}
+		ua := strings.ToLower(event.UserAgent)
+		if ua == "" || strings.Contains(ua, "curl/") || strings.Contains(ua, "python") || strings.Contains(ua, "headless") || strings.Contains(ua, "wget") {
+			decision.Score += 3
+		}
+		if !oauth && event.Action == "register" && signals.VerificationSentAt > 0 && now-signals.VerificationSentAt < int64(cfg.MinimumVerificationSeconds) {
 			decision.Score += 3
 		}
 	}
-	if signals.SubnetRegistrations >= int64(cfg.SubnetRiskCount) {
-		decision.Score += 3
-	}
-	if cfg.NormalizeEmailAliases && signals.MailboxRegistrations > 0 {
-		decision.Score += 6
-	}
-	ua := strings.ToLower(event.UserAgent)
-	if ua == "" || strings.Contains(ua, "curl/") || strings.Contains(ua, "python") || strings.Contains(ua, "headless") || strings.Contains(ua, "wget") {
-		decision.Score += 3
-	}
-	if !oauth && event.Action == "register" && signals.VerificationSentAt > 0 && now-signals.VerificationSentAt < int64(cfg.MinimumVerificationSeconds) {
-		decision.Score += 3
+	if customEnabled {
+		facts := RegistrationRuleFacts(event, honeypot, signals, decision.Score, now)
+		result := rules.Compiled.Evaluate(event.Action, facts)
+		decision.CustomRules = &result
+		decision.CustomRuleRevision = rules.Revision
+		if result.Mode == "enforce" {
+			decision.Reject = result.Reject
+			decision.RequireTurnstile = result.Challenge
+			decision.Ineligible = decision.Ineligible || result.DenyInvitation
+			decision.Score = min(100, decision.Score+result.AddedScore)
+			if result.Reject || result.Challenge || result.DenyInvitation || result.AddedScore > 0 {
+				decision.Reason = "custom_rule"
+			}
+			if result.DenyInvitation && event.Action == "verification" {
+				decision.Reason = "custom_rule_deny"
+			}
+		}
 	}
 	if decision.Score >= max(cfg.HighThreshold, cfg.MediumThreshold) {
 		decision.Ineligible = true

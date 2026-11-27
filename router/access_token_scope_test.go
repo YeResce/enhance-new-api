@@ -198,6 +198,7 @@ func TestRegistrationManagementRejectsPersonalAccessTokens(t *testing.T) {
 		{http.MethodGet, "/api/user/invite_rewards"}, {http.MethodGet, "/api/user/registration_events"},
 		{http.MethodGet, "/api/user/registration_blocks"}, {http.MethodPut, "/api/user/registration_blocks"},
 		{http.MethodPost, "/api/user/invite_rewards/batch"}, {http.MethodPost, "/api/user/invite_rewards/1/revoke"},
+		{http.MethodGet, "/api/option/custom_rules"}, {http.MethodPut, "/api/option/custom_rules"}, {http.MethodPost, "/api/option/custom_rules/preview"},
 	} {
 		t.Run(tc.method+tc.path, func(t *testing.T) {
 			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{}`))

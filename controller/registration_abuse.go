@@ -70,6 +70,21 @@ func checkRegistrationAbuse(c *gin.Context, event *model.RegistrationAbuseEvent,
 		return decision, false
 	}
 	event.RiskScore, event.Reason = decision.Score, decision.Reason
+	if decision.CustomRules != nil {
+		for _, hit := range decision.CustomRules.Rules {
+			if !hit.Matched {
+				continue
+			}
+			entry := *event
+			entry.ID = 0
+			entry.Action = "custom_rule"
+			entry.Reason = hit.ID + "@" + decision.CustomRuleRevision[:12]
+			entry.Outcome = decision.CustomRules.Mode
+			if err := model.DB.Create(&entry).Error; err != nil {
+				common.SysError(common.LogText("custom rule audit failed: %s", err.Error()))
+			}
+		}
+	}
 	if decision.Reject {
 		event.Outcome = "rejected"
 		if !oauth {

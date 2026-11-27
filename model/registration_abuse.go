@@ -169,10 +169,11 @@ func RecordRegistrationCandidate(event RegistrationAbuseEvent, threshold int) er
 }
 
 type RegistrationRiskSignals struct {
-	SubnetRegistrations  int64
-	MailboxRegistrations int64
-	FingerprintUser      *User
-	VerificationSentAt   int64
+	SubnetRegistrations    int64
+	MailboxRegistrations   int64
+	FingerprintUser        *User
+	VerificationSentAt     int64
+	VerificationIneligible bool
 }
 
 func GetRegistrationRiskSignals(event RegistrationAbuseEvent, now int64) (RegistrationRiskSignals, error) {
@@ -185,11 +186,12 @@ func GetRegistrationRiskSignals(event RegistrationAbuseEvent, now int64) (Regist
 			return signals, err
 		}
 		var sent RegistrationAbuseEvent
-		err := DB.Select("created_at").Where("action = ? AND outcome = ? AND email_hash = ? AND created_at >= ?", "verification", "sent", event.EmailHash, now-int64(common.VerificationValidMinutes)*60).Order("id desc").First(&sent).Error
+		err := DB.Select("created_at", "reason").Where("action = ? AND outcome = ? AND email_hash = ? AND created_at >= ?", "verification", "sent", event.EmailHash, now-int64(common.VerificationValidMinutes)*60).Order("id desc").First(&sent).Error
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return signals, err
 		}
 		signals.VerificationSentAt = sent.CreatedAt
+		signals.VerificationIneligible = sent.Reason == "custom_rule_deny"
 	}
 	if event.Fingerprint != "" {
 		var user User

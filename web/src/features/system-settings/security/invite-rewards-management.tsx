@@ -376,6 +376,8 @@ export function InviteRewardsManagement() {
                       ? ['pending', 'qualified', 'granted', 'revoked']
                       : [
                           'registered',
+                          'monitor',
+                          'enforce',
                           'sent',
                           'rejected',
                           'challenged',
