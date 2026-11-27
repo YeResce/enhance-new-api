@@ -1,0 +1,239 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+/*
+ * ── Arco Design system layer ───────────────────────────────────────────────
+ *
+ * Rebuilds the default visual language on ByteDance's Arco Design:
+ *   • primary #165DFF with the official 10-step blue ramp
+ *   • the Arco neutral ramp (gray-1 … gray-10) for surfaces and text
+ *   • flat bordered surfaces instead of soft shadows
+ *   • 4px control radius (Arco border-radius stack: 2 / 4 / 8)
+ *   • a light-gray application canvas behind white cards
+ *
+ * Import order is intentional (see ./index.css): this file sits AFTER
+ * ./theme.css so it replaces the base palette, and BEFORE
+ * ./theme-presets.css so an explicitly chosen colour preset still wins.
+ */
+
+@theme inline {
+  /* Application canvas: the light-gray workbench area behind cards. */
+  --color-canvas: var(--canvas);
+}
+
+:root {
+  /* Arco neutral ramp */
+  --arco-gray-1: #f7f8fa;
+  --arco-gray-2: #f2f3f5;
+  --arco-gray-3: #e5e6eb;
+  --arco-gray-4: #c9cdd4;
+  --arco-gray-5: #a9aeb8;
+  --arco-gray-6: #86909c;
+  --arco-gray-7: #6b7785;
+  --arco-gray-8: #4e5969;
+  --arco-gray-9: #272e3b;
+  --arco-gray-10: #1d2129;
+
+  /* Arco primary ramp */
+  --arco-blue-1: #e8f3ff;
+  --arco-blue-2: #bedaff;
+  --arco-blue-3: #94bfff;
+  --arco-blue-4: #6aa1ff;
+  --arco-blue-5: #4080ff;
+  --arco-blue-6: #165dff;
+  --arco-blue-7: #0e42d2;
+  --arco-blue-8: #0a2ba2;
+  --arco-blue-9: #072071;
+  --arco-blue-10: #041c4a;
+
+  /* Arco functional ramps (6 = default, 5 = hover, 7 = active) */
+  --arco-green-1: #e8ffea;
+  --arco-green-5: #23c343;
+  --arco-green-6: #00b42a;
+  --arco-green-7: #009a29;
+  --arco-orange-1: #fff7e8;
+  --arco-orange-5: #ff9a2e;
+  --arco-orange-6: #ff7d00;
+  --arco-orange-7: #d25f00;
+  --arco-red-1: #ffece8;
+  --arco-red-5: #f76560;
+  --arco-red-6: #f53f3f;
+  --arco-red-7: #cb2634;
+  --arco-gold-1: #fffce8;
+  --arco-gold-5: #f9cc45;
+  --arco-gold-6: #f7ba1e;
+  --arco-cyan-1: #e8fffb;
+  --arco-cyan-6: #14c9c9;
+  --arco-purple-1: #f5e8ff;
+  --arco-purple-6: #722ed1;
+
+  /* Arco elevation - flat by default, only overlays lift */
+  --arco-shadow-1: 0 1px 2px 0 rgb(29 33 41 / 4%);
+  --arco-shadow-2: 0 4px 10px 0 rgb(29 33 41 / 8%);
+  --arco-shadow-3: 0 8px 20px 0 rgb(29 33 41 / 12%);
+
+  /* Arco border radius stack */
+  --radius: 0.25rem;
+
+  /* Arco typography stack */
+  --font-ui-sans:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial,
+    sans-serif;
+
+  /* Surfaces */
+  --canvas: var(--arco-gray-1);
+  --background: #ffffff;
+  --foreground: var(--arco-gray-10);
+  --card: #ffffff;
+  --card-foreground: var(--arco-gray-10);
+  --popover: #ffffff;
+  --popover-foreground: var(--arco-gray-10);
+
+  /* Brand */
+  --primary: var(--arco-blue-6);
+  --primary-foreground: #ffffff;
+  --secondary: var(--arco-gray-2);
+  --secondary-foreground: var(--arco-gray-10);
+  --muted: var(--arco-gray-1);
+  --muted-foreground: var(--arco-gray-7);
+  --accent: var(--arco-gray-2);
+  --accent-foreground: var(--arco-gray-10);
+
+  /* Functional */
+  --destructive: var(--arco-red-6);
+  --destructive-foreground: #ffffff;
+  --success: var(--arco-green-6);
+  --success-foreground: #ffffff;
+  --warning: var(--arco-orange-6);
+  --warning-foreground: #ffffff;
+  --info: var(--arco-blue-6);
+  --info-foreground: #ffffff;
+  --neutral: var(--arco-gray-6);
+  --neutral-foreground: #ffffff;
+
+  /* Lines */
+  --border: var(--arco-gray-3);
+  --input: var(--arco-gray-4);
+  --ring: var(--arco-blue-6);
+
+  /* Data visualisation — Arco chart palette */
+  --chart-1: var(--arco-blue-6);
+  --chart-2: var(--arco-cyan-6);
+  --chart-3: var(--arco-purple-6);
+  --chart-4: var(--arco-gold-6);
+  --chart-5: var(--arco-green-6);
+  --overview-accent-1: var(--arco-blue-6);
+  --overview-accent-2: var(--arco-cyan-6);
+  --overview-accent-3: var(--arco-purple-6);
+
+  /* Sidebar — Arco Pro keeps the sider white with a hairline split */
+  --sidebar: #ffffff;
+  --sidebar-foreground: var(--arco-gray-8);
+  --sidebar-primary: var(--arco-blue-6);
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: var(--arco-blue-1);
+  --sidebar-accent-foreground: var(--arco-blue-6);
+  --sidebar-border: var(--arco-gray-3);
+  --sidebar-ring: var(--arco-blue-6);
+
+  /* Feedback + tables */
+  --skeleton-base: var(--arco-gray-2);
+  --skeleton-highlight: var(--arco-gray-1);
+  --table-row: #ffffff;
+  --table-header: var(--arco-gray-1);
+  --table-header-hover: var(--arco-gray-2);
+  --table-disabled: var(--arco-gray-1);
+  --table-disabled-hover: var(--arco-gray-2);
+  --table-disabled-border: var(--arco-gray-3);
+}
+
+.dark {
+  --arco-shadow-1: 0 1px 2px 0 rgb(0 0 0 / 32%);
+  --arco-shadow-2: 0 4px 10px 0 rgb(0 0 0 / 40%);
+  --arco-shadow-3: 0 8px 20px 0 rgb(0 0 0 / 48%);
+
+  /* Arco dark surfaces: 1 = canvas, 2 = raised, 3 = overlay */
+  --canvas: #17171a;
+  --background: #17171a;
+  --foreground: #f2f3f5;
+  --card: #232324;
+  --card-foreground: #f2f3f5;
+  --popover: #2a2a2b;
+  --popover-foreground: #f2f3f5;
+
+  --primary: #3c7eff;
+  --primary-foreground: #ffffff;
+  --secondary: #2a2a2b;
+  --secondary-foreground: #f2f3f5;
+  --muted: #232324;
+  --muted-foreground: #a9aeb8;
+  --accent: #2a2a2b;
+  --accent-foreground: #f2f3f5;
+
+  --destructive: var(--arco-red-5);
+  --destructive-foreground: #ffffff;
+  --success: var(--arco-green-5);
+  --success-foreground: #ffffff;
+  --warning: var(--arco-orange-5);
+  --warning-foreground: #ffffff;
+  --info: #4080ff;
+  --info-foreground: #ffffff;
+  --neutral: #a9aeb8;
+  --neutral-foreground: #17171a;
+
+  --border: #333335;
+  --input: #484849;
+  --ring: #3c7eff;
+
+  --chart-1: #4080ff;
+  --chart-2: #33d1c9;
+  --chart-3: #8d4eda;
+  --chart-4: #f9cc45;
+  --chart-5: #23c343;
+  --overview-accent-1: #4080ff;
+  --overview-accent-2: #33d1c9;
+  --overview-accent-3: #8d4eda;
+
+  --sidebar: #232324;
+  --sidebar-foreground: #c9cdd4;
+  --sidebar-primary: #3c7eff;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #1d3571;
+  --sidebar-accent-foreground: #94bfff;
+  --sidebar-border: #333335;
+  --sidebar-ring: #3c7eff;
+
+  --skeleton-base: #2a2a2b;
+  --skeleton-highlight: #333335;
+  --table-row: #232324;
+  --table-header: #2a2a2b;
+  --table-header-hover: #333335;
+  --table-disabled: #1f1f20;
+  --table-disabled-hover: #2a2a2b;
+  --table-disabled-border: #3f3f42;
+}
+
+/* Arco renders primary text on tinted fills with the 7th step of the ramp,
+ * which keeps labels legible on blue-1 / green-1 surfaces in light mode. */
+:root:not(.dark) {
+  --arco-text-on-tint: var(--arco-gray-10);
+}
+.dark {
+  --arco-text-on-tint: #f2f3f5;
+}
