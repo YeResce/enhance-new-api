@@ -16,18 +16,21 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ArcoCard } from '@/components/arco'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 
 interface PanelWrapperProps {
   title: ReactNode
+  icon?: ReactNode
   description?: ReactNode
   loading?: boolean
   empty?: boolean
   emptyMessage?: string
+  /** Height reserved for the loading and empty states. */
   height?: string
   className?: string
   contentClassName?: string
@@ -35,81 +38,69 @@ interface PanelWrapperProps {
   children?: ReactNode
 }
 
-function PanelHeader(props: {
-  title: ReactNode
-  description?: ReactNode
-  actions?: ReactNode
-}) {
-  const heading = (
-    <div className='flex flex-col gap-1'>
-      <div className='text-sm font-semibold'>{props.title}</div>
-      {props.description != null && (
-        <div className='text-muted-foreground text-xs'>{props.description}</div>
-      )}
-    </div>
-  )
-
-  return (
-    <div className='border-b px-4 py-3 sm:px-5'>
-      {props.actions != null ? (
-        <div className='flex items-start justify-between gap-2'>
-          {heading}
-          {props.actions}
-        </div>
-      ) : (
-        heading
-      )}
-    </div>
-  )
-}
-
+/**
+ * Arco-framed panel used by the informational overview cards (API info,
+ * announcements, FAQ, uptime). Owns the loading and empty states so each
+ * caller only renders its list.
+ */
 export function PanelWrapper(props: PanelWrapperProps) {
   const { t } = useTranslation()
-  const resolvedEmptyMessage = props.emptyMessage ?? t('No data available')
   const height = props.height ?? 'h-64'
-  const frameClassName = cn(
-    'overflow-hidden rounded-2xl border bg-card shadow-xs',
-    props.className
+  const bodyClassName = cn(
+    !props.contentClassName && 'p-4',
+    props.contentClassName
   )
 
   if (props.loading) {
     return (
-      <div className={frameClassName}>
-        <PanelHeader title={props.title} description={props.description} />
-        <div className={cn('p-4 sm:p-5', props.contentClassName)}>
-          <Skeleton className={`w-full ${height}`} />
-        </div>
-      </div>
+      <ArcoCard
+        title={props.title}
+        description={props.description}
+        icon={props.icon}
+        extra={props.headerActions}
+        flush
+        bodyClassName='p-4'
+        className={props.className}
+      >
+        <Skeleton className={cn('w-full', height)} />
+      </ArcoCard>
     )
   }
 
   if (props.empty) {
     return (
-      <div className={frameClassName}>
-        <PanelHeader title={props.title} description={props.description} />
+      <ArcoCard
+        title={props.title}
+        description={props.description}
+        icon={props.icon}
+        extra={props.headerActions}
+        flush
+        className={props.className}
+      >
         <div
           className={cn(
-            'text-muted-foreground flex items-center justify-center px-4 text-sm',
-            height,
-            props.contentClassName
+            'text-muted-foreground flex items-center justify-center text-sm',
+            height
           )}
         >
-          {resolvedEmptyMessage}
+          {props.emptyMessage ?? t('No data available')}
         </div>
-      </div>
+      </ArcoCard>
     )
   }
 
   return (
-    <div className={frameClassName}>
-      <PanelHeader
-        title={props.title}
-        description={props.description}
-        actions={props.headerActions}
-      />
-      <div className={cn('p-4 sm:p-5', props.contentClassName)}>
+    <ArcoCard
+      title={props.title}
+      description={props.description}
+      icon={props.icon}
+      extra={props.headerActions}
+      flush
+      className={props.className}
+    >
+      <div className={cn('flex min-w-0 flex-col', bodyClassName)}>
         {props.children}
       </div>
-    </div>
+    </ArcoCard>
   )
 }

@@ -49,13 +49,11 @@ export function ApiInfoPanel() {
 
   return (
     <PanelWrapper
-      title={
-        <span className='flex items-center gap-2'>
-          <IconBadge tone='info' size='sm'>
-            <Route />
-          </IconBadge>
-          {t('API Info')}
-        </span>
+      title={t('API Info')}
+      icon={
+        <IconBadge tone='info' size='sm'>
+          <Route />
+        </IconBadge>
       }
       description={t('Configured routes and latency checks')}
       loading={loading}

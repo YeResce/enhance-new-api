@@ -39,13 +39,11 @@ export function FAQPanel() {
 
   return (
     <PanelWrapper
-      title={
-        <span className='flex items-center gap-2'>
-          <IconBadge tone='chart-4' size='sm'>
-            <HelpCircle />
-          </IconBadge>
-          {t('FAQ')}
-        </span>
+      title={t('FAQ')}
+      icon={
+        <IconBadge tone='chart-4' size='sm'>
+          <HelpCircle />
+        </IconBadge>
       }
       description={t('Answers for common access and billing questions')}
       loading={loading}

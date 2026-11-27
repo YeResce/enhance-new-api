@@ -59,13 +59,11 @@ export function AnnouncementsPanel() {
 
   return (
     <PanelWrapper
-      title={
-        <span className='flex items-center gap-2'>
-          <IconBadge tone='warning' size='sm'>
-            <Megaphone />
-          </IconBadge>
-          {t('Announcements')}
-        </span>
+      title={t('Announcements')}
+      icon={
+        <IconBadge tone='warning' size='sm'>
+          <Megaphone />
+        </IconBadge>
       }
       description={t('Latest platform updates and notices')}
       loading={loading}

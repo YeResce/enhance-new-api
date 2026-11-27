@@ -110,7 +110,7 @@ For commercial licensing, please contact support@quantumnous.com
   --primary-foreground: #ffffff;
   --secondary: var(--arco-gray-2);
   --secondary-foreground: var(--arco-gray-10);
-  --muted: var(--arco-gray-1);
+  --muted: var(--arco-gray-2);
   --muted-foreground: var(--arco-gray-7);
   --accent: var(--arco-gray-2);
   --accent-foreground: var(--arco-gray-10);
@@ -181,7 +181,7 @@ For commercial licensing, please contact support@quantumnous.com
   --primary-foreground: #ffffff;
   --secondary: #2a2a2b;
   --secondary-foreground: #f2f3f5;
-  --muted: #232324;
+  --muted: #2a2a2b;
   --muted-foreground: #a9aeb8;
   --accent: #2a2a2b;
   --accent-foreground: #f2f3f5;

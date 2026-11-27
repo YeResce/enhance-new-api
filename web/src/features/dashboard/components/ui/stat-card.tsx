@@ -89,8 +89,8 @@ function buildLineSparkline(values: number[]) {
   const linePath = points
     .map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`)
     .join(' ')
-  const firstPoint = points[0]
-  const lastPoint = points[points.length - 1]
+  const firstPoint = points.at(0)
+  const lastPoint = points.at(-1)
   if (!firstPoint || !lastPoint) return null
 
   return {
@@ -110,18 +110,24 @@ function Sparkline(props: {
 
   if (props.variant === 'bars') {
     const max = Math.max(...sanitized)
+    const bars = sanitized.map((value, position) => ({
+      position,
+      value,
+      height: max > 0 ? Math.max(6, (value / max) * 100) : 6,
+    }))
+
     return (
       <div
         className={cn('flex h-8 items-end gap-[3px]', TONE_TEXT[props.tone])}
         aria-hidden='true'
       >
-        {sanitized.map((value, index) => (
+        {bars.map((bar) => (
           <span
-            key={index}
-            className='flex-1 rounded-xs bg-current opacity-70'
+            key={bar.position}
+            className='flex-1 rounded-xs bg-current'
             style={{
-              height: max > 0 ? `${Math.max(6, (value / max) * 100)}%` : '6%',
-              opacity: max > 0 && value === 0 ? 0.18 : 0.7,
+              height: `${bar.height}%`,
+              opacity: max > 0 && bar.value === 0 ? 0.18 : 0.7,
             }}
           />
         ))}

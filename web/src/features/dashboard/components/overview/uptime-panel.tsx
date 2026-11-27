@@ -96,13 +96,11 @@ export function UptimePanel() {
 
   return (
     <PanelWrapper
-      title={
-        <span className='flex items-center gap-2'>
-          <IconBadge tone='success' size='sm'>
-            <Activity />
-          </IconBadge>
-          {t('Uptime')}
-        </span>
+      title={t('Uptime')}
+      icon={
+        <IconBadge tone='success' size='sm'>
+          <Activity />
+        </IconBadge>
       }
       description={t('Grouped monitor status from Uptime Kuma')}
       loading={loading}

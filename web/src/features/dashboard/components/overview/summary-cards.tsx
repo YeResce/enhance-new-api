@@ -39,6 +39,22 @@ const CARD_TONES: Record<string, StatCardTone> = {
   requests: 'purple',
 }
 
+interface SparklineSpec {
+  values?: number[]
+  variant: 'line' | 'bars'
+}
+
+/** Which series backs each counter card, if any. */
+function resolveSparkline(
+  key: string,
+  usage: number[],
+  requests: number[]
+): SparklineSpec {
+  if (key === 'requests') return { values: requests, variant: 'line' }
+  if (key === 'todayUsage') return { values: usage, variant: 'bars' }
+  return { variant: 'bars' }
+}
+
 /**
  * Four Arco statistic cards across the top of the overview: balance health
  * first, then the three usage counters from the shared config hook.
@@ -117,25 +133,27 @@ export function SummaryCards() {
         loading={trend.loading}
       />
 
-      {cards.map((card) => (
-        <StatCard
-          key={card.key}
-          title={card.title}
-          value={card.value}
-          description={card.description}
-          icon={card.icon}
-          tone={CARD_TONES[card.key] ?? 'primary'}
-          sparkline={
-            card.key === 'requests'
-              ? requestSeries
-              : card.key === 'todayUsage'
-                ? usageSeries
-                : undefined
-          }
-          sparklineVariant={card.key === 'requests' ? 'line' : 'bars'}
-          loading={statusLoading || trend.loading}
-        />
-      ))}
+      {cards.map((card) => {
+        const sparkline = resolveSparkline(
+          card.key,
+          usageSeries,
+          requestSeries
+        )
+
+        return (
+          <StatCard
+            key={card.key}
+            title={card.title}
+            value={card.value}
+            description={card.description}
+            icon={card.icon}
+            tone={CARD_TONES[card.key] ?? 'primary'}
+            sparkline={sparkline.values}
+            sparklineVariant={sparkline.variant}
+            loading={statusLoading || trend.loading}
+          />
+        )
+      })}
     </div>
   )
 }
