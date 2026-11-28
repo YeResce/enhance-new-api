@@ -52,6 +52,11 @@ type TeamSeat struct {
 	StartTime int64 `json:"start_time" gorm:"bigint"`
 	EndTime   int64 `json:"end_time" gorm:"bigint"`
 
+	// Unit price actually paid for this seat's latest cycle and the payer —
+	// the refund rules refund unactivated seats to the original payer (§4.7).
+	PaidPrice float64 `json:"paid_price" gorm:"type:decimal(10,6);not null;default:0"`
+	PayerId   int     `json:"payer_id" gorm:"default:0"`
+
 	LockedReason string `json:"locked_reason" gorm:"type:varchar(32);default:''"`
 
 	CreatedAt int64 `json:"created_at" gorm:"bigint"`
