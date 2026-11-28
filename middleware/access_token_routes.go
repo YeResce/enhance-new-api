@@ -149,6 +149,32 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/subscription/admin/user_subscriptions/:id/invalidate": accessTokenScopeRule("billing:write"),
 	"DELETE /api/subscription/admin/user_subscriptions/:id":          accessTokenScopeRule("billing:write"),
 
+	// router/api-router.go: /api/team (team subscription workspace). Writes
+	// stay session-only; reads accept wallet:read (§9.1).
+	"GET /api/team/self":                       accessTokenScopeRule("wallet:read"),
+	"POST /api/team/":                          accessTokenSessionRule,
+	"GET /api/team/":                           accessTokenScopeRule("wallet:read"),
+	"PATCH /api/team/":                         accessTokenSessionRule,
+	"DELETE /api/team/":                        accessTokenSessionRule,
+	"GET /api/team/members":                    accessTokenScopeRule("wallet:read"),
+	"PATCH /api/team/members/:id":              accessTokenSessionRule,
+	"DELETE /api/team/members/:id":             accessTokenSessionRule,
+	"POST /api/team/members/:id/activate":      accessTokenSessionRule,
+	"POST /api/team/leave":                     accessTokenSessionRule,
+	"GET /api/team/invitations":                accessTokenScopeRule("wallet:read"),
+	"POST /api/team/invitations":               accessTokenSessionRule,
+	"DELETE /api/team/invitations/:id":         accessTokenSessionRule,
+	"POST /api/team/invitations/:id/resend":    accessTokenSessionRule,
+	"GET /api/team/invitations/self":           accessTokenScopeRule("wallet:read"),
+	"POST /api/team/invitations/:id/accept":    accessTokenSessionRule,
+	"POST /api/team/invitations/:id/decline":   accessTokenSessionRule,
+	"POST /api/team/invitations/apply":         accessTokenSessionRule,
+	"GET /api/team/join-requests":              accessTokenScopeRule("wallet:read"),
+	"POST /api/team/join-requests/:id/approve": accessTokenSessionRule,
+	"POST /api/team/join-requests/:id/reject":  accessTokenSessionRule,
+	"GET /api/team/seats":                      accessTokenScopeRule("wallet:read"),
+	"POST /api/team/seats/:id/assign":          accessTokenSessionRule,
+
 	// router/api-router.go: /api/option
 	"GET /api/option/":                                           accessTokenScopeRule("option:read"),
 	"GET /api/option/custom_rules":                               accessTokenSessionRule,

@@ -210,6 +210,40 @@ func SetApiRouter(router *gin.Engine) {
 			subscriptionAdminRoute.DELETE("/user_subscriptions/:id", controller.AdminDeleteUserSubscription)
 		}
 
+		// Team subscription workspace (§9.2): writes are session-only (see
+		// middleware.access_token_routes), reads accept PAT scopes.
+		teamRoute := apiRouter.Group("/team")
+		teamRoute.Use(middleware.UserAuth())
+		{
+			teamRoute.GET("/self", controller.GetTeamSelf)
+			teamRoute.POST("/", middleware.CriticalRateLimit(), controller.CreateTeam)
+			teamRoute.GET("/", controller.GetTeam)
+			teamRoute.PATCH("/", middleware.CriticalRateLimit(), controller.UpdateTeam)
+			teamRoute.DELETE("/", middleware.CriticalRateLimit(), controller.DeleteTeam)
+
+			teamRoute.GET("/members", controller.ListTeamMembers)
+			teamRoute.PATCH("/members/:id", middleware.CriticalRateLimit(), controller.UpdateTeamMember)
+			teamRoute.DELETE("/members/:id", middleware.CriticalRateLimit(), controller.RemoveTeamMember)
+			teamRoute.POST("/members/:id/activate", middleware.CriticalRateLimit(), controller.ActivateTeamMember)
+			teamRoute.POST("/leave", middleware.CriticalRateLimit(), controller.LeaveTeam)
+
+			teamRoute.GET("/invitations", controller.ListTeamInvitations)
+			teamRoute.POST("/invitations", middleware.CriticalRateLimit(), controller.CreateTeamInvitation)
+			teamRoute.DELETE("/invitations/:id", middleware.CriticalRateLimit(), controller.RevokeTeamInvitation)
+			teamRoute.POST("/invitations/:id/resend", middleware.CriticalRateLimit(), controller.ResendTeamInvitation)
+			teamRoute.GET("/invitations/self", controller.ListSelfTeamInvitations)
+			teamRoute.POST("/invitations/:id/accept", middleware.CriticalRateLimit(), controller.AcceptTeamInvitation)
+			teamRoute.POST("/invitations/:id/decline", middleware.CriticalRateLimit(), controller.DeclineTeamInvitation)
+			teamRoute.POST("/invitations/apply", middleware.CriticalRateLimit(), controller.ApplyTeamJoinLink)
+
+			teamRoute.GET("/join-requests", controller.ListTeamJoinRequests)
+			teamRoute.POST("/join-requests/:id/approve", middleware.CriticalRateLimit(), controller.ApproveTeamJoinRequest)
+			teamRoute.POST("/join-requests/:id/reject", middleware.CriticalRateLimit(), controller.RejectTeamJoinRequest)
+
+			teamRoute.GET("/seats", controller.ListTeamSeats)
+			teamRoute.POST("/seats/:id/assign", middleware.CriticalRateLimit(), controller.AssignSeat)
+		}
+
 		// Subscription payment callbacks (no auth)
 		apiRouter.POST("/subscription/epay/notify", anonymousRequestBodyLimit, controller.SubscriptionEpayNotify)
 		apiRouter.GET("/subscription/epay/notify", controller.SubscriptionEpayNotify)
