@@ -201,6 +201,13 @@ func ApplyOriginTaskAffinity(c *gin.Context, info *relaycommon.RelayInfo) *dto.T
 // 构建/发送/解析上游请求 → 提交后计费调整(AdjustBillingOnSubmit)。
 // 共享控制器编排负责未落库退款、最终额度预留、落库和结算。
 func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitResult, *dto.TaskError) {
+	// 团队密钥首期不支持异步任务（§8.5）：预扣额度可能跨周期结算失败，
+	// 明确拒绝而不是放行造成漏扣。
+	if info.TeamId > 0 {
+		return nil, service.TaskErrorWrapperLocal(
+			errors.New(i18n.T(c, i18n.MsgTeamAsyncTaskUnsupported)),
+			"team_async_task_unsupported", http.StatusForbidden)
+	}
 	info.InitChannelMeta(c)
 
 	// The attempt's late request plugins see the client body before it is
