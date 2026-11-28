@@ -97,10 +97,12 @@ export function createSettingsRouteConfig<
         search?: { section?: TSectionId | string }
       }) => {
         if (!search?.section) {
+          // `routePath` is a runtime string, so the router's literal path
+          // typing cannot resolve here; cast through the redirect signature.
           throw redirect({
             to: routePath,
-            search: { section: defaultSection } as Record<string, unknown>,
-          })
+            search: { section: defaultSection },
+          } as unknown as Parameters<typeof redirect>[0])
         }
       },
     }),
