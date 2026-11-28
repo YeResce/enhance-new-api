@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -70,6 +71,17 @@ func Distribute() func(c *gin.Context) {
 				if !TokenModelLimitAllows(tokenModelLimit, modelRequest.Model) {
 					abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorTokenModelForbidden, map[string]any{"Model": modelRequest.Model}))
 					return
+				}
+			}
+
+			// 团队模型范围（§6.3, §8.2）：套餐白名单 ∩ 成员模型范围，在
+			// 渠道选择前拒绝，避免团队 key 调用套餐外模型。
+			if teamId := common.GetContextKeyInt(c, constant.ContextKeyTeamId); teamId > 0 {
+				if planInfo, ok := common.GetContextKeyType[*relaycommon.TeamPlanInfo](c, constant.ContextKeyTeamPlanInfo); ok && planInfo != nil {
+					if !planInfo.ModelAllowedFor(modelRequest.Model) {
+						abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgTeamModelNotAllowed, map[string]any{"Model": modelRequest.Model}))
+						return
+					}
 				}
 			}
 

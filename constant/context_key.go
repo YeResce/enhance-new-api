@@ -22,6 +22,12 @@ const (
 	ContextKeyTokenCrossGroupRetry   ContextKey = "token_cross_group_retry"
 	ContextKeyTokenAutoGroups        ContextKey = "token_auto_groups"
 
+	/* team billing keys (TEAM_SUBSCRIPTION_PLAN.md §8.2) */
+	ContextKeyTeamId       ContextKey = "team_id"
+	ContextKeyTeamMemberId ContextKey = "team_member_id"
+	ContextKeyTeamSeatId   ContextKey = "team_seat_id"
+	ContextKeyTeamPlanInfo ContextKey = "team_plan_info"
+
 	/* channel related keys */
 	ContextKeyChannelId                ContextKey = "channel_id"
 	ContextKeyChannelName              ContextKey = "channel_name"
