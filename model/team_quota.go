@@ -173,3 +173,17 @@ func GetTeamUsageRecordByRequestId(requestId string) (*TeamUsageRecord, error) {
 	}
 	return &record, nil
 }
+
+// UpdateTeamUsageRecordTokens records the final token counts of a settled
+// request for the per-request usage view (§4.10).
+func UpdateTeamUsageRecordTokens(requestId string, promptTokens int, completionTokens int, totalTokens int) error {
+	if requestId == "" {
+		return nil
+	}
+	return DB.Model(&TeamUsageRecord{}).Where("request_id = ?", requestId).
+		Updates(map[string]any{
+			"prompt_tokens":     promptTokens,
+			"completion_tokens": completionTokens,
+			"total_tokens":      totalTokens,
+		}).Error
+}
