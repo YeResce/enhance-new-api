@@ -17,10 +17,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Info } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { TeamPlansAdmin } from '@/features/team-admin/components/team-plans-admin'
+import { TeamPacksAdmin } from '@/features/team-admin/components/team-packs-admin'
+import { TeamTeamsAdmin } from '@/features/team-admin/components/team-teams-admin'
 
 import { SubscriptionsDialogs } from './components/subscriptions-dialogs'
 import { SubscriptionsPrimaryButtons } from './components/subscriptions-primary-buttons'
@@ -33,6 +38,7 @@ import { SubscriptionsTable } from './components/subscriptions-table'
 function SubscriptionsContent() {
   const { t } = useTranslation()
   const { complianceConfirmed } = useSubscriptions()
+  const [section, setSection] = useState('personal')
 
   return (
     <>
@@ -50,12 +56,24 @@ function SubscriptionsContent() {
                 )}
               </AlertDescription>
             </Alert>
-            <SubscriptionsPrimaryButtons />
+            {section === 'personal' && <SubscriptionsPrimaryButtons />}
           </div>
         </SectionPageLayout.Actions>
         <SectionPageLayout.Content>
           <div className='flex h-full min-h-0 flex-col gap-4'>
-            {!complianceConfirmed ? (
+            <Tabs value={section} onValueChange={(v) => v && setSection(v)}>
+              <TabsList>
+                <TabsTrigger value='personal'>
+                  {t('Personal Subscriptions')}
+                </TabsTrigger>
+                <TabsTrigger value='team-plans'>
+                  {t('Team Plans')}
+                </TabsTrigger>
+                <TabsTrigger value='packs'>{t('Add-on Packs')}</TabsTrigger>
+                <TabsTrigger value='teams'>{t('Teams')}</TabsTrigger>
+              </TabsList>
+            </Tabs>
+            {!complianceConfirmed && (
               <Alert variant='destructive' className='shrink-0'>
                 <AlertDescription>
                   {t(
@@ -63,10 +81,15 @@ function SubscriptionsContent() {
                   )}
                 </AlertDescription>
               </Alert>
-            ) : null}
-            <div className='min-h-0 flex-1'>
-              <SubscriptionsTable />
-            </div>
+            )}
+            {section === 'personal' && (
+              <div className='min-h-0 flex-1'>
+                <SubscriptionsTable />
+              </div>
+            )}
+            {section === 'team-plans' && <TeamPlansAdmin />}
+            {section === 'packs' && <TeamPacksAdmin />}
+            {section === 'teams' && <TeamTeamsAdmin />}
           </div>
         </SectionPageLayout.Content>
       </SectionPageLayout>
