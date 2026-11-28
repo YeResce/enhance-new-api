@@ -242,6 +242,29 @@ func SetApiRouter(router *gin.Engine) {
 
 			teamRoute.GET("/seats", controller.ListTeamSeats)
 			teamRoute.POST("/seats/:id/assign", middleware.CriticalRateLimit(), controller.AssignSeat)
+
+			// Purchase, renewal and add-on packs (§9.2).
+			teamRoute.GET("/subscription", controller.GetTeamSubscription)
+			teamRoute.POST("/seats/purchase", middleware.CriticalRateLimit(), controller.PurchaseTeamSeats)
+			teamRoute.POST("/subscription/renew", middleware.CriticalRateLimit(), controller.RenewTeamSubscription)
+			teamRoute.GET("/packs", controller.ListTeamPacks)
+			teamRoute.POST("/packs/purchase", middleware.CriticalRateLimit(), controller.PurchaseTeamPack)
+		}
+
+		// Public team plan marketplace (§9.2).
+		apiRouter.GET("/team/plans", controller.GetTeamPlans)
+
+		teamAdminRoute := apiRouter.Group("/team/admin")
+		teamAdminRoute.Use(middleware.AdminAuth())
+		{
+			teamAdminRoute.GET("/plans", controller.AdminListTeamPlans)
+			teamAdminRoute.POST("/plans", controller.AdminCreateTeamPlan)
+			teamAdminRoute.PUT("/plans/:id", controller.AdminUpdateTeamPlan)
+			teamAdminRoute.PATCH("/plans/:id", controller.AdminUpdateTeamPlanStatus)
+			teamAdminRoute.GET("/packs", controller.AdminListTeamQuotaPacks)
+			teamAdminRoute.POST("/packs", controller.AdminCreateTeamQuotaPack)
+			teamAdminRoute.PUT("/packs/:id", controller.AdminUpdateTeamQuotaPack)
+			teamAdminRoute.DELETE("/packs/:id", controller.AdminDeleteTeamQuotaPack)
 		}
 
 		// Subscription payment callbacks (no auth)
