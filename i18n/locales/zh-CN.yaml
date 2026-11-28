@@ -106,3 +106,13 @@ channel.upstream_update_failed_channels: "失败渠道 ID（展示 {{.Shown}}/{{
 channel.upstream_update_more_omitted: "（其余 {{.Count}} 个已省略）"
 
 channel.notify_scheduled_subject: "渠道“{{.Name}}” (#{{.Id}}) 插件通知"
+team.notify.invitation.subject: "你被邀请加入团队「{{.Team}}」"
+team.notify.invitation.content: "你被邀请加入团队「{{.Team}}」，请在 7 天内到控制台接受邀请。"
+team.notify.joined.subject: "有成员加入了团队「{{.Team}}」"
+team.notify.joined.content: "{{.Username}} 加入了团队「{{.Team}}」并占用一个席位。"
+team.notify.seat_locked.subject: "你在团队「{{.Team}}」中的席位已被锁定"
+team.notify.seat_locked.content: "你在团队「{{.Team}}」的席位因 {{.Reason}} 被锁定至本周期结束。"
+team.notify.purchase.subject: "团队购买凭证"
+team.notify.purchase.content: "{{.Detail}}"
+team.notify.expiring.subject: "团队「{{.Team}}」的订阅将在 {{.Days}} 天后到期"
+team.notify.expiring.content: "团队「{{.Team}}」的订阅将在 {{.Days}} 天后到期，请及时续费以保持团队密钥可用。"

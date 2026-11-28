@@ -106,3 +106,13 @@ channel.upstream_update_failed_channels: "失敗管道 ID（顯示 {{.Shown}}/{{
 channel.upstream_update_more_omitted: "（其餘 {{.Count}} 個已省略）"
 
 channel.notify_scheduled_subject: "渠道「{{.Name}}」(#{{.Id}}) 外掛通知"
+team.notify.invitation.subject: "你被邀請加入團隊「{{.Team}}」"
+team.notify.invitation.content: "你被邀請加入團隊「{{.Team}}」，請在 7 天內到控制台接受邀請。"
+team.notify.joined.subject: "有成員加入了團隊「{{.Team}}」"
+team.notify.joined.content: "{{.Username}} 加入了團隊「{{.Team}}」並佔用一個席位。"
+team.notify.seat_locked.subject: "你在團隊「{{.Team}}」中的席位已被鎖定"
+team.notify.seat_locked.content: "你在團隊「{{.Team}}」的席位因 {{.Reason}} 被鎖定至本週期結束。"
+team.notify.purchase.subject: "團隊購買憑證"
+team.notify.purchase.content: "{{.Detail}}"
+team.notify.expiring.subject: "團隊「{{.Team}}」的訂閱將在 {{.Days}} 天後到期"
+team.notify.expiring.content: "團隊「{{.Team}}」的訂閱將在 {{.Days}} 天後到期，請及時續訂以保持團隊金鑰可用。"

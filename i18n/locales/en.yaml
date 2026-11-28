@@ -105,3 +105,13 @@ channel.upstream_update_failed_channels: "Failed channel IDs (showing {{.Shown}}
 channel.upstream_update_more_omitted: " ({{.Count}} more omitted)"
 
 channel.notify_scheduled_subject: "Channel \"{{.Name}}\" (#{{.Id}}) plugin notification"
+team.notify.invitation.subject: "You have been invited to join team \"{{.Team}}\""
+team.notify.invitation.content: "You have been invited to join team \"{{.Team}}\". Open the console to accept the invitation within 7 days."
+team.notify.joined.subject: "A member joined team \"{{.Team}}\""
+team.notify.joined.content: "{{.Username}} joined team \"{{.Team}}\" and occupies a seat."
+team.notify.seat_locked.subject: "Your seat in team \"{{.Team}}\" is locked"
+team.notify.seat_locked.content: "Your seat in team \"{{.Team}}\" was locked ({{.Reason}}) until the end of the current cycle."
+team.notify.purchase.subject: "Team purchase receipt"
+team.notify.purchase.content: "{{.Detail}}"
+team.notify.expiring.subject: "Team \"{{.Team}}\" subscription expires in {{.Days}} day(s)"
+team.notify.expiring.content: "The subscription of team \"{{.Team}}\" expires in {{.Days}} day(s). Renew it to keep team keys working."
