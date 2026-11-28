@@ -67,6 +67,18 @@ func TestMain(m *testing.M) {
 		&SystemTask{},
 		&SystemTaskLock{},
 		&UserAccessToken{},
+		&Team{},
+		&TeamMember{},
+		&TeamInvitation{},
+		&TeamPlan{},
+		&TeamQuotaPack{},
+		&TeamSubscription{},
+		&TeamSeat{},
+		&TeamQuotaAccount{},
+		&TeamQuotaLedger{},
+		&TeamUsageRecord{},
+		&TeamOrder{},
+		&TeamAuditLog{},
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}
@@ -104,6 +116,18 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM system_instances")
 		DB.Exec("DELETE FROM system_task_locks")
 		DB.Exec("DELETE FROM system_tasks")
+		DB.Exec("DELETE FROM team_audit_logs")
+		DB.Exec("DELETE FROM team_orders")
+		DB.Exec("DELETE FROM team_usage_records")
+		DB.Exec("DELETE FROM team_quota_ledgers")
+		DB.Exec("DELETE FROM team_quota_accounts")
+		DB.Exec("DELETE FROM team_seats")
+		DB.Exec("DELETE FROM team_subscriptions")
+		DB.Exec("DELETE FROM team_quota_packs")
+		DB.Exec("DELETE FROM team_plans")
+		DB.Exec("DELETE FROM team_invitations")
+		DB.Exec("DELETE FROM team_members")
+		DB.Exec("DELETE FROM teams")
 	})
 }
 
