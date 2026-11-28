@@ -802,3 +802,61 @@ func (s *priceTestReservation) GetPreConsumedQuota() int { return s.held }
 func (s *priceTestReservation) Reserve(quota int) error  { s.held = max(s.held, quota); return nil }
 
 func (s *priceTestReservation) ReserveBeforeSubmit(quota int) error { return s.Reserve(quota) }
+
+// TestHandleGroupRatioTeamSnapshotOverride 锁定团队定价契约（§6.2）：团队请求
+// 使用套餐快照的绝对倍率——模型专属倍率替换分组倍率，用户分组特殊倍率与
+// auto_group 均不生效。
+func TestHandleGroupRatioTeamSnapshotOverride(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	newCtx := func(t *testing.T) *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		return c
+	}
+
+	planInfo := &relaycommon.TeamPlanInfo{
+		PlanId:      3,
+		GroupRatios: map[string]float64{"default": 0.5},
+		ModelRatios: map[string]float64{"gpt-4o": 2.0},
+	}
+
+	// Model-specific ratio replaces the group ratio entirely.
+	c := newCtx(t)
+	info := &relaycommon.RelayInfo{
+		TeamId:          9,
+		TokenGroup:      "default",
+		UsingGroup:      "default",
+		UserGroup:       "vip",
+		OriginModelName: "gpt-4o",
+		TeamPlanInfo:    planInfo,
+	}
+	ratioInfo := HandleGroupRatio(c, info)
+	assert.InDelta(t, 2.0, ratioInfo.GroupRatio, 1e-9)
+	assert.False(t, ratioInfo.HasSpecialRatio)
+	assert.Equal(t, "default", info.UsingGroup, "auto/user group tree does not apply")
+
+	// Without a model-specific entry, the plan's absolute group ratio applies.
+	c = newCtx(t)
+	info = &relaycommon.RelayInfo{
+		TeamId:          9,
+		TokenGroup:      "default",
+		UsingGroup:      "default",
+		UserGroup:       "vip",
+		OriginModelName: "claude-3-5-sonnet",
+		TeamPlanInfo:    planInfo,
+	}
+	ratioInfo = HandleGroupRatio(c, info)
+	assert.InDelta(t, 0.5, ratioInfo.GroupRatio, 1e-9)
+
+	// Personal requests keep the existing behaviour: user-group special ratio
+	// wins over the plain group ratio, and the plan snapshot is untouched.
+	c = newCtx(t)
+	info = &relaycommon.RelayInfo{
+		UsingGroup:      "default",
+		UserGroup:       "vip",
+		OriginModelName: "gpt-4o",
+	}
+	ratioInfo = HandleGroupRatio(c, info)
+	assert.NotEqual(t, 2.0, ratioInfo.GroupRatio, "personal requests never read the team snapshot")
+}
