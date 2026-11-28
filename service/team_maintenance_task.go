@@ -56,6 +56,7 @@ func runTeamMaintenanceOnce() {
 	if err != nil {
 		logger.LogWarn(ctx, common.LogText("team invitation expiry failed: %v", err))
 	}
+	reminders := sendTeamExpiryReminders()
 	expiredSubscriptions, err := model.ExpireDueTeamSubscriptions(teamMaintenanceBatchSize)
 	if err != nil {
 		logger.LogWarn(ctx, common.LogText("team subscription expiry failed: %v", err))
@@ -71,7 +72,28 @@ func runTeamMaintenanceOnce() {
 	if err != nil {
 		logger.LogWarn(ctx, common.LogText("team cycle reset failed: %v", err))
 	}
-	if common.DebugEnabled && (expiredInvitations > 0 || expiredSubscriptions > 0 || refundedSeats > 0 || resetCycles > 0) {
-		logger.LogDebug(ctx, "team maintenance: expired_invitations=%d, expired_subscriptions=%d, refunded_seats=%d, reset_cycles=%d", expiredInvitations, expiredSubscriptions, refundedSeats, resetCycles)
+	if common.DebugEnabled && (expiredInvitations > 0 || expiredSubscriptions > 0 || refundedSeats > 0 || resetCycles > 0 || reminders > 0) {
+		logger.LogDebug(ctx, "team maintenance: expired_invitations=%d, expired_subscriptions=%d, refunded_seats=%d, reset_cycles=%d, reminders=%d", expiredInvitations, expiredSubscriptions, refundedSeats, resetCycles, reminders)
 	}
+}
+
+// sendTeamExpiryReminders fires the 7/3/1-day expiry reminders (§11.1) for
+// subscriptions that are about to end. Deduplication happens per subscription
+// and day mark inside NotifyTeamSubscriptionExpiring.
+func sendTeamExpiryReminders() int {
+	subs, err := model.ListExpiringTeamSubscriptions(7 * 24 * 3600)
+	if err != nil {
+		return 0
+	}
+	sent := 0
+	for _, sub := range subs {
+		team, err := model.GetTeamById(sub.TeamId)
+		if err != nil {
+			continue
+		}
+		if NotifyTeamSubscriptionExpiring(sub, team.Name, common.GetTimestamp()) {
+			sent++
+		}
+	}
+	return sent
 }
