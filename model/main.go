@@ -380,6 +380,18 @@ func migrateDB() error {
 		&CasbinRule{},
 		&AuthzRole{},
 		&UserAccessToken{},
+		&Team{},
+		&TeamMember{},
+		&TeamInvitation{},
+		&TeamPlan{},
+		&TeamQuotaPack{},
+		&TeamSubscription{},
+		&TeamSeat{},
+		&TeamQuotaAccount{},
+		&TeamQuotaLedger{},
+		&TeamUsageRecord{},
+		&TeamOrder{},
+		&TeamAuditLog{},
 	)
 	if err != nil {
 		return err
