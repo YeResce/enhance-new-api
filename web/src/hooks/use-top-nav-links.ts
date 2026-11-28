@@ -86,6 +86,17 @@ export function useTopNavLinks(): TopNavLink[] {
     links.push({ title: t('Rankings'), href: '/rankings', requiresAuth })
   }
 
+  // Team plans (public marketplace)
+  const teamPlans = modules?.['team-plans']
+  if (
+    teamPlans &&
+    typeof teamPlans === 'object' &&
+    teamPlans.enabled
+  ) {
+    const requiresAuth = teamPlans.requireAuth && !isAuthed
+    links.push({ title: t('Team Plans'), href: '/team-plans', requiresAuth })
+  }
+
   // Docs (supports external links)
   if (modules?.docs !== false) {
     if (docsLink) {
