@@ -30,13 +30,30 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { DataTablePage, useDataTable } from '@/components/data-table'
-import { Dialog } from '@/components/dialog'
+import {
+  sideDrawerContentClassName,
+  sideDrawerFooterClassName,
+  sideDrawerFormClassName,
+  sideDrawerHeaderClassName,
+} from '@/components/drawer-layout'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { ServiceDisplayEditor } from '@/features/service-catalog/components/service-display-editor'
+import { defaultServiceDisplayConfig } from '@/features/service-catalog/lib/display-config'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
@@ -51,6 +68,7 @@ import {
 const emptyPlan: Partial<AdminTeamPlan> = {
   title: '',
   subtitle: '',
+  display_config: JSON.stringify(defaultServiceDisplayConfig('team')),
   price_per_seat: 0,
   quota_per_seat: 0,
   min_seats: 1,
@@ -65,14 +83,14 @@ const emptyPlan: Partial<AdminTeamPlan> = {
 
 // TeamPlansAdmin manages the team plan catalog (§9.3, §10.1 团队套餐).
 export type TeamPlansAdminHandle = {
-  openCreateDialog: () => void
+  openCreateDrawer: () => void
 }
 
 function TeamPlansAdminContent(
   _props: object,
   ref: ForwardedRef<TeamPlansAdminHandle>
 ) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [plans, setPlans] = useState<AdminTeamPlan[]>([])
   const [editing, setEditing] = useState<Partial<AdminTeamPlan> | null>(null)
   const [saving, setSaving] = useState(false)
@@ -81,7 +99,7 @@ function TeamPlansAdminContent(
   useImperativeHandle(
     ref,
     () => ({
-      openCreateDialog: () => setEditing({ ...emptyPlan }),
+      openCreateDrawer: () => setEditing({ ...emptyPlan }),
     }),
     []
   )
@@ -178,6 +196,51 @@ function TeamPlansAdminContent(
     [handleToggle, t]
   )
   const { table } = useDataTable({ data: plans, columns })
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+
+  const displaySample = editing
+    ? {
+        title: editing.title || t('Name'),
+        subtitle: editing.subtitle || '',
+        price: formatBillingCurrencyFromUSD(
+          Number(editing.price_per_seat || 0),
+          { locale }
+        ),
+        terms: `${editing.duration_months || 1} ${t('months')} · ${t('seat')}`,
+        fields: [
+          {
+            key: 'quota_per_seat',
+            label: t('Per-seat quota'),
+            value: formatQuota(editing.quota_per_seat || 0),
+          },
+          {
+            key: 'duration_months',
+            label: t('Duration'),
+            value: `${editing.duration_months || 1} ${t('months')}`,
+          },
+          {
+            key: 'min_seats',
+            label: t('Minimum seats'),
+            value: String(editing.min_seats || 1),
+          },
+          {
+            key: 'max_seats',
+            label: t('Maximum seats'),
+            value:
+              (editing.max_seats || 0) > 0
+                ? String(editing.max_seats)
+                : t('Unlimited'),
+          },
+          {
+            key: 'shared_pool',
+            label: t('Shared quota'),
+            value: editing.shared_pool_enabled
+              ? t('Shared quota pool')
+              : t('Independent seat quota'),
+          },
+        ],
+      }
+    : null
 
   const handleSave = async () => {
     if (!editing) return
@@ -213,136 +276,161 @@ function TeamPlansAdminContent(
         skeletonKeyPrefix='team-subscription-services'
         applyHeaderSize
       />
-      <Dialog
+      <Sheet
         open={!!editing}
         onOpenChange={(open) => {
           if (!open) setEditing(null)
         }}
-        title={
-          editing?.id
-            ? t('Edit Subscription Service')
-            : t('Create Subscription Service')
-        }
-        contentClassName='sm:max-w-lg'
-        contentHeight='auto'
-        bodyClassName='space-y-3'
       >
-        {editing && (
-          <>
-            <div className='space-y-1'>
-              <Label htmlFor='plan-title'>{t('Name')}</Label>
-              <Input
-                id='plan-title'
-                value={editing.title || ''}
-                maxLength={128}
-                onChange={(e) =>
-                  setEditing({ ...editing, title: e.target.value })
-                }
-              />
-            </div>
-            <div className='grid grid-cols-2 gap-3'>
-              <div className='space-y-1'>
-                <Label htmlFor='plan-price'>{t('Per-seat price')} (USD)</Label>
-                <Input
-                  id='plan-price'
-                  type='number'
-                  step='0.01'
-                  value={editing.price_per_seat ?? 0}
-                  onChange={(e) =>
-                    setEditing({
-                      ...editing,
-                      price_per_seat: Number(e.target.value) || 0,
-                    })
-                  }
-                />
+        <SheetContent className={sideDrawerContentClassName('sm:max-w-2xl')}>
+          <SheetHeader className={sideDrawerHeaderClassName()}>
+            <SheetTitle>
+              {editing?.id
+                ? t('Edit Subscription Service')
+                : t('Create Subscription Service')}
+            </SheetTitle>
+          </SheetHeader>
+          {editing && (
+            <>
+              <div className={sideDrawerFormClassName('gap-4')}>
+                <div className='space-y-1'>
+                  <Label htmlFor='plan-title'>{t('Name')}</Label>
+                  <Input
+                    id='plan-title'
+                    value={editing.title || ''}
+                    maxLength={128}
+                    onChange={(e) =>
+                      setEditing({ ...editing, title: e.target.value })
+                    }
+                  />
+                </div>
+                <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
+                  <div className='space-y-1'>
+                    <Label htmlFor='plan-price'>
+                      {t('Per-seat price')} (USD)
+                    </Label>
+                    <Input
+                      id='plan-price'
+                      type='number'
+                      step='0.01'
+                      value={editing.price_per_seat ?? 0}
+                      onChange={(e) =>
+                        setEditing({
+                          ...editing,
+                          price_per_seat: Number(e.target.value) || 0,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className='space-y-1'>
+                    <Label htmlFor='plan-quota'>{t('Per-seat quota')}</Label>
+                    <Input
+                      id='plan-quota'
+                      type='number'
+                      value={editing.quota_per_seat ?? 0}
+                      onChange={(e) =>
+                        setEditing({
+                          ...editing,
+                          quota_per_seat: Number(e.target.value) || 0,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className='space-y-1'>
+                    <Label htmlFor='plan-min'>{t('Min seats')}</Label>
+                    <Input
+                      id='plan-min'
+                      type='number'
+                      value={editing.min_seats ?? 1}
+                      onChange={(e) =>
+                        setEditing({
+                          ...editing,
+                          min_seats: Number(e.target.value) || 1,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className='space-y-1'>
+                    <Label htmlFor='plan-max'>{t('Max seats')}</Label>
+                    <Input
+                      id='plan-max'
+                      type='number'
+                      value={editing.max_seats ?? 0}
+                      onChange={(e) =>
+                        setEditing({
+                          ...editing,
+                          max_seats: Number(e.target.value) || 0,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+                <div className='space-y-1'>
+                  <Label htmlFor='plan-groups'>
+                    {t('Group ratios')} (JSON)
+                  </Label>
+                  <Textarea
+                    id='plan-groups'
+                    rows={3}
+                    className='font-mono text-xs'
+                    value={editing.group_ratios || ''}
+                    onChange={(e) =>
+                      setEditing({ ...editing, group_ratios: e.target.value })
+                    }
+                  />
+                </div>
+                <div className='space-y-1'>
+                  <Label htmlFor='plan-models'>
+                    {t('Allowed models')} (JSON)
+                  </Label>
+                  <Textarea
+                    id='plan-models'
+                    rows={2}
+                    className='font-mono text-xs'
+                    placeholder='["gpt-4o", "claude-*"]'
+                    value={editing.allowed_models || ''}
+                    onChange={(e) =>
+                      setEditing({ ...editing, allowed_models: e.target.value })
+                    }
+                  />
+                </div>
+                <div className='flex items-center gap-3'>
+                  <Switch
+                    checked={!!editing.shared_pool_enabled}
+                    onCheckedChange={(v) =>
+                      setEditing({ ...editing, shared_pool_enabled: v })
+                    }
+                  />
+                  <Label>{t('Shared quota pool')}</Label>
+                </div>
+                {displaySample && (
+                  <div className='space-y-3 border-t pt-3'>
+                    <h3 className='text-sm font-medium'>
+                      {t('Service display')}
+                    </h3>
+                    <ServiceDisplayEditor
+                      kind='team'
+                      value={editing.display_config}
+                      onChange={(display_config) =>
+                        setEditing({ ...editing, display_config })
+                      }
+                      sample={displaySample}
+                    />
+                  </div>
+                )}
               </div>
-              <div className='space-y-1'>
-                <Label htmlFor='plan-quota'>{t('Per-seat quota')}</Label>
-                <Input
-                  id='plan-quota'
-                  type='number'
-                  value={editing.quota_per_seat ?? 0}
-                  onChange={(e) =>
-                    setEditing({
-                      ...editing,
-                      quota_per_seat: Number(e.target.value) || 0,
-                    })
-                  }
-                />
-              </div>
-              <div className='space-y-1'>
-                <Label htmlFor='plan-min'>{t('Min seats')}</Label>
-                <Input
-                  id='plan-min'
-                  type='number'
-                  value={editing.min_seats ?? 1}
-                  onChange={(e) =>
-                    setEditing({
-                      ...editing,
-                      min_seats: Number(e.target.value) || 1,
-                    })
-                  }
-                />
-              </div>
-              <div className='space-y-1'>
-                <Label htmlFor='plan-max'>{t('Max seats')}</Label>
-                <Input
-                  id='plan-max'
-                  type='number'
-                  value={editing.max_seats ?? 0}
-                  onChange={(e) =>
-                    setEditing({
-                      ...editing,
-                      max_seats: Number(e.target.value) || 0,
-                    })
-                  }
-                />
-              </div>
-            </div>
-            <div className='space-y-1'>
-              <Label htmlFor='plan-groups'>{t('Group ratios')} (JSON)</Label>
-              <Textarea
-                id='plan-groups'
-                rows={3}
-                className='font-mono text-xs'
-                value={editing.group_ratios || ''}
-                onChange={(e) =>
-                  setEditing({ ...editing, group_ratios: e.target.value })
-                }
-              />
-            </div>
-            <div className='space-y-1'>
-              <Label htmlFor='plan-models'>{t('Allowed models')} (JSON)</Label>
-              <Textarea
-                id='plan-models'
-                rows={2}
-                className='font-mono text-xs'
-                placeholder='["gpt-4o", "claude-*"]'
-                value={editing.allowed_models || ''}
-                onChange={(e) =>
-                  setEditing({ ...editing, allowed_models: e.target.value })
-                }
-              />
-            </div>
-            <div className='flex items-center gap-3'>
-              <Switch
-                checked={!!editing.shared_pool_enabled}
-                onCheckedChange={(v) =>
-                  setEditing({ ...editing, shared_pool_enabled: v })
-                }
-              />
-              <Label>{t('Shared quota pool')}</Label>
-            </div>
-            <Button
-              className='w-full'
-              disabled={saving}
-              onClick={() => void handleSave()}
-            >
-              {saving ? t('Processing') : t('Save')}
-            </Button>
-          </>
-        )}
-      </Dialog>
+              <SheetFooter className={sideDrawerFooterClassName()}>
+                <SheetClose render={<Button variant='outline' />}>
+                  {t('Close')}
+                </SheetClose>
+                <Button disabled={saving} onClick={() => void handleSave()}>
+                  {saving ? t('Processing') : t('Save')}
+                </Button>
+              </SheetFooter>
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
     </>
   )
 }

@@ -22,10 +22,6 @@ type BillingPreferenceRequest struct {
 	BillingPreference string `json:"billing_preference"`
 }
 
-type SubscriptionBalancePayRequest struct {
-	PlanId int `json:"plan_id"`
-}
-
 // ---- User APIs ----
 
 func GetSubscriptionPlans(c *gin.Context) {
@@ -96,25 +92,6 @@ func UpdateSubscriptionPreference(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"billing_preference": pref})
 }
 
-func SubscriptionRequestBalancePay(c *gin.Context) {
-	if !requirePaymentCompliance(c) {
-		return
-	}
-
-	userId := c.GetInt("id")
-	var req SubscriptionBalancePayRequest
-	if err := c.ShouldBindJSON(&req); err != nil || req.PlanId <= 0 {
-		common.ApiErrorT(c, "Invalid parameters")
-		return
-	}
-
-	if err := model.PurchaseSubscriptionWithBalance(userId, req.PlanId); err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	common.ApiSuccess(c, nil)
-}
-
 // ---- Admin APIs ----
 
 func AdminListSubscriptionPlans(c *gin.Context) {
@@ -148,6 +125,12 @@ func AdminCreateSubscriptionPlan(c *gin.Context) {
 		return
 	}
 	req.Plan.Id = 0
+	displayConfig, displayErr := model.CanonicalServiceDisplayConfigJSON(req.Plan.DisplayConfig, model.ServiceDisplayPersonal)
+	if displayErr != nil {
+		common.ApiError(c, displayErr)
+		return
+	}
+	req.Plan.DisplayConfig = displayConfig
 	if strings.TrimSpace(req.Plan.Title) == "" {
 		common.ApiErrorT(c, "Subscription plan title cannot be empty")
 		return
@@ -227,6 +210,12 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
+	displayConfig, displayErr := model.CanonicalServiceDisplayConfigJSON(req.Plan.DisplayConfig, model.ServiceDisplayPersonal)
+	if displayErr != nil {
+		common.ApiError(c, displayErr)
+		return
+	}
+	req.Plan.DisplayConfig = displayConfig
 	if strings.TrimSpace(req.Plan.Title) == "" {
 		common.ApiErrorT(c, "Subscription plan title cannot be empty")
 		return
@@ -283,6 +272,7 @@ func AdminUpdateSubscriptionPlan(c *gin.Context) {
 		updateMap := map[string]any{
 			"title":                      req.Plan.Title,
 			"subtitle":                   req.Plan.Subtitle,
+			"display_config":             req.Plan.DisplayConfig,
 			"price_amount":               req.Plan.PriceAmount,
 			"currency":                   req.Plan.Currency,
 			"duration_unit":              req.Plan.DurationUnit,

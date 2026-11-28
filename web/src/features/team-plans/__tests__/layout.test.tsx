@@ -16,18 +16,61 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getTeamPlans } from '../api'
+import { createSubscriptionBill } from '@/features/bills/api'
+import { getServiceCatalog } from '@/features/service-catalog/api'
+import { defaultServiceDisplayConfig } from '@/features/service-catalog/lib/display-config'
+import {
+  getPublicPlans,
+  getSelfSubscriptionFull,
+} from '@/features/subscriptions/api'
+import { getTopupInfo } from '@/features/wallet/api'
+import { useAuthStore } from '@/stores/auth-store'
+
+import { createTeam, getTeamSelf } from '../api'
 import { TeamPlans } from '../index'
 
-vi.mock('../api', () => ({
-  getTeamPlans: vi.fn(),
+const navigateMock = vi.hoisted(() => vi.fn())
+
+function renderCatalog() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <TeamPlans />
+    </QueryClientProvider>
+  )
+}
+
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => navigateMock,
 }))
 
-vi.mock('../components/team-plan-purchase-dialog', () => ({
-  TeamPlanPurchaseDialog: () => null,
+vi.mock('@/features/service-catalog/api', () => ({
+  getServiceCatalog: vi.fn(),
+}))
+
+vi.mock('@/features/subscriptions/api', () => ({
+  getPublicPlans: vi.fn(),
+  getSelfSubscriptionFull: vi.fn(),
+}))
+
+vi.mock('@/features/wallet/api', () => ({
+  getTopupInfo: vi.fn(),
+}))
+
+vi.mock('@/features/bills/api', () => ({
+  createSubscriptionBill: vi.fn(),
+}))
+
+vi.mock('../api', () => ({
+  createTeam: vi.fn(),
+  getTeamSelf: vi.fn(),
 }))
 
 vi.mock('@/components/layout/components/public-header', () => ({
@@ -38,8 +81,31 @@ vi.mock('@/components/layout/components/public-header', () => ({
   ),
 }))
 
-const plan = {
-  id: 1,
+const personalPlan = {
+  id: 8,
+  title: 'Personal Pro',
+  subtitle: 'For daily use',
+  price_amount: 9,
+  currency: 'USD',
+  duration_unit: 'month' as const,
+  duration_value: 1,
+  custom_seconds: 0,
+  total_amount: 100000,
+  quota_reset_period: 'monthly' as const,
+  quota_reset_custom_seconds: 0,
+  display_config: {
+    ...defaultServiceDisplayConfig('personal'),
+    mode: 'preset_custom' as const,
+    style: 'compact' as const,
+    badge: 'Personal pick',
+    description: 'Extra personal access',
+    fields: ['quota'],
+    highlights: ['Priority access'],
+  },
+}
+
+const teamPlan = {
+  id: 4,
   title: 'Starter Team',
   subtitle: 'For small teams',
   price_per_seat: 12,
@@ -48,42 +114,191 @@ const plan = {
   min_seats: 1,
   max_seats: 10,
   shared_pool_enabled: false,
-  group_ratios: '{"default":1}',
-  allowed_models: '',
-  release_threshold: 1000000,
-  max_keys_per_member: 20,
-  enabled: true,
-  sort_order: 0,
+  display_config: defaultServiceDisplayConfig('team'),
 }
 
-describe('team plan marketplace layout', () => {
+const subscriptionRecord = {
+  plan: {
+    id: personalPlan.id,
+    title: personalPlan.title,
+    subtitle: personalPlan.subtitle,
+    price_amount: personalPlan.price_amount,
+    currency: personalPlan.currency,
+    duration_unit: personalPlan.duration_unit,
+    duration_value: personalPlan.duration_value,
+    custom_seconds: personalPlan.custom_seconds,
+    quota_reset_period: personalPlan.quota_reset_period,
+    quota_reset_custom_seconds: personalPlan.quota_reset_custom_seconds,
+    enabled: true,
+    sort_order: 0,
+    max_purchase_per_user: 0,
+    total_amount: personalPlan.total_amount,
+    allow_balance_pay: true,
+    allow_wallet_overflow: true,
+    stripe_price_id: '',
+    creem_product_id: '',
+    waffo_pancake_product_id: '',
+  },
+}
+
+describe('subscription service catalog', () => {
   beforeEach(() => {
-    vi.mocked(getTeamPlans).mockResolvedValue({
+    navigateMock.mockClear()
+    useAuthStore.getState().auth.setUser({
+      id: 1,
+      username: 'buyer',
+      role: 1,
+      quota: 1000000,
+    })
+    vi.mocked(getServiceCatalog).mockResolvedValue({
       success: true,
-      data: [plan],
+      data: {
+        personal_subscriptions: [personalPlan],
+        team_services: [teamPlan],
+      },
+    })
+    vi.mocked(getPublicPlans).mockResolvedValue({
+      success: true,
+      data: [subscriptionRecord],
+    })
+    vi.mocked(getSelfSubscriptionFull).mockResolvedValue({
+      success: true,
+      data: {
+        billing_preference: 'subscription_first',
+        subscriptions: [],
+        all_subscriptions: [],
+      },
+    })
+    vi.mocked(getTopupInfo).mockResolvedValue({
+      success: true,
+      data: {
+        enable_online_topup: false,
+        enable_stripe_topup: false,
+        enable_creem_topup: false,
+        enable_waffo_pancake_topup: false,
+        pay_methods: [],
+        min_topup: 0,
+        stripe_min_topup: 0,
+        amount_options: [],
+        discount: {},
+      },
+    })
+    vi.mocked(createSubscriptionBill).mockResolvedValue({
+      success: true,
+      data: { trade_no: 'BILLTEST1' },
+    })
+    vi.mocked(getTeamSelf).mockResolvedValue({
+      success: true,
+      data: { team: null, member: null, subscription: null, quota: null },
+    })
+    vi.mocked(createTeam).mockResolvedValue({
+      success: true,
+      data: { id: 2, name: 'My team', status: 'active' },
     })
   })
 
-  it('renders the plan catalog under public navigation', async () => {
-    render(<TeamPlans />)
+  it('groups personal subscriptions and team services under their own headings', async () => {
+    renderCatalog()
 
     expect(
       screen.getByRole('navigation', { name: 'Public navigation' })
     ).toBeVisible()
+    expect(
+      await screen.findByRole('heading', { name: 'Personal Subscriptions' })
+    ).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Team Services' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Personal Pro' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Starter Team' })).toBeVisible()
   })
 
-  it('shows the catalog under one page heading with its description', async () => {
-    render(<TeamPlans />)
+  it('renders custom display content and keeps legacy plans on the standard card', async () => {
+    renderCatalog()
 
+    const personalSection = await screen.findByRole('region', {
+      name: 'Personal Subscriptions',
+    })
     expect(
-      await screen.findByRole('heading', { name: 'Starter Team' })
+      await within(personalSection).findByText('Personal pick')
+    ).toBeVisible()
+    expect(within(personalSection).getByText('Priority access')).toBeVisible()
+    expect(
+      within(personalSection).queryByText('Quota reset period')
+    ).not.toBeInTheDocument()
+    const teamSection = await screen.findByRole('region', {
+      name: 'Team Services',
+    })
+    expect(
+      await within(teamSection).findByRole('heading', { name: 'Starter Team' })
     ).toBeVisible()
     expect(
-      screen.getAllByRole('heading', { name: 'Subscription Services' })
-    ).toHaveLength(1)
+      teamSection.querySelector('[data-service-style="standard"]')
+    ).not.toBeNull()
+  })
+
+  it('creates a personal subscription bill and opens its detail page', async () => {
+    const user = userEvent.setup()
+    renderCatalog()
+
+    const section = await screen.findByRole('region', {
+      name: 'Personal Subscriptions',
+    })
+    await user.click(
+      within(section).getByRole('button', { name: 'Subscribe Now' })
+    )
+
+    await waitFor(() =>
+      expect(navigateMock).toHaveBeenCalledWith({
+        to: '/bills/$billId',
+        params: { billId: 'BILLTEST1' },
+      })
+    )
+    expect(createSubscriptionBill).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the catalog public and redirects guests when they try to buy', async () => {
+    const user = userEvent.setup()
+    useAuthStore.getState().auth.setUser(null)
+    renderCatalog()
+
+    const section = await screen.findByRole('region', {
+      name: 'Personal Subscriptions',
+    })
+    await user.click(
+      within(section).getByRole('button', { name: 'Subscribe Now' })
+    )
+
+    expect(navigateMock).toHaveBeenCalledWith({
+      href: '/sign-in?redirect=%2Fteam-plans',
+    })
+    expect(getPublicPlans).not.toHaveBeenCalled()
+  })
+
+  it('opens the existing team-seat purchase flow from its catalog entry', async () => {
+    const user = userEvent.setup()
+    renderCatalog()
+
+    const section = await screen.findByRole('region', { name: 'Team Services' })
+    await user.click(
+      within(section).getByRole('button', { name: 'Subscribe Now' })
+    )
+
     expect(
-      screen.getByText(
-        'Teams get their own quota account, keys and usage, isolated from the personal wallet'
+      await screen.findByRole('heading', { name: 'Purchase Team Seats' })
+    ).toBeVisible()
+    expect(await screen.findByLabelText('Team Name')).toBeVisible()
+    expect(getTeamSelf).toHaveBeenCalledOnce()
+  })
+
+  it('shows the empty state when neither category has a published service', async () => {
+    vi.mocked(getServiceCatalog).mockResolvedValue({
+      success: true,
+      data: { personal_subscriptions: [], team_services: [] },
+    })
+    renderCatalog()
+
+    expect(
+      await screen.findByText(
+        'Subscription services have not been published yet'
       )
     ).toBeVisible()
   })

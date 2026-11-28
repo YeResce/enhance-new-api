@@ -11,14 +11,16 @@ import (
 // first phase pays from wallet balance only; payment_method/provider stay for
 // online payment integration later.
 const (
-	TeamOrderKindSeat   = "seat"
-	TeamOrderKindAddon  = "addon"
-	TeamOrderKindRefund = "refund"
+	TeamOrderKindSeat    = "seat"
+	TeamOrderKindRenewal = "renewal"
+	TeamOrderKindAddon   = "addon"
+	TeamOrderKindRefund  = "refund"
 
-	TeamOrderStatusPending  = "pending"
-	TeamOrderStatusSuccess  = "success"
-	TeamOrderStatusExpired  = "expired"
-	TeamOrderStatusRefunded = "refunded"
+	TeamOrderStatusPending   = "pending"
+	TeamOrderStatusSuccess   = "success"
+	TeamOrderStatusExpired   = "expired"
+	TeamOrderStatusCancelled = "cancelled"
+	TeamOrderStatusRefunded  = "refunded"
 
 	TeamPaymentMethodBalance   = "balance"
 	TeamPaymentProviderBalance = "balance"

@@ -31,10 +31,23 @@ import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DataTablePage, useDataTable } from '@/components/data-table'
-import { Dialog } from '@/components/dialog'
+import {
+  sideDrawerContentClassName,
+  sideDrawerFooterClassName,
+  sideDrawerFormClassName,
+  sideDrawerHeaderClassName,
+} from '@/components/drawer-layout'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
 import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
@@ -56,7 +69,7 @@ const emptyPack: Partial<AdminTeamPack> = {
 
 // TeamPacksAdmin manages the add-on pack catalog (§9.3, §10.1 加量包).
 export type TeamPacksAdminHandle = {
-  openCreateDialog: () => void
+  openCreateDrawer: () => void
 }
 
 function TeamPacksAdminContent(
@@ -73,7 +86,7 @@ function TeamPacksAdminContent(
   useImperativeHandle(
     ref,
     () => ({
-      openCreateDialog: () => setEditing({ ...emptyPack }),
+      openCreateDrawer: () => setEditing({ ...emptyPack }),
     }),
     []
   )
@@ -195,70 +208,76 @@ function TeamPacksAdminContent(
         skeletonKeyPrefix='team-add-on-packs'
         applyHeaderSize
       />
-      <Dialog
+      <Sheet
         open={!!editing}
         onOpenChange={(open) => {
           if (!open) setEditing(null)
         }}
-        title={editing?.id ? t('Edit Pack') : t('Create Pack')}
-        contentClassName='sm:max-w-sm'
-        contentHeight='auto'
-        bodyClassName='space-y-3'
       >
-        {editing && (
-          <>
-            <div className='space-y-1'>
-              <Label htmlFor='pack-name'>{t('Name')}</Label>
-              <Input
-                id='pack-name'
-                value={editing.name || ''}
-                maxLength={128}
-                onChange={(e) =>
-                  setEditing({ ...editing, name: e.target.value })
-                }
-              />
-            </div>
-            <div className='grid grid-cols-2 gap-3'>
-              <div className='space-y-1'>
-                <Label htmlFor='pack-price'>{t('Amount')} (USD)</Label>
-                <Input
-                  id='pack-price'
-                  type='number'
-                  step='0.01'
-                  value={editing.price ?? 0}
-                  onChange={(e) =>
-                    setEditing({
-                      ...editing,
-                      price: Number(e.target.value) || 0,
-                    })
-                  }
-                />
+        <SheetContent className={sideDrawerContentClassName('sm:max-w-md')}>
+          <SheetHeader className={sideDrawerHeaderClassName()}>
+            <SheetTitle>
+              {editing?.id ? t('Edit Pack') : t('Create Pack')}
+            </SheetTitle>
+          </SheetHeader>
+          {editing && (
+            <>
+              <div className={sideDrawerFormClassName('gap-4')}>
+                <div className='space-y-1'>
+                  <Label htmlFor='pack-name'>{t('Name')}</Label>
+                  <Input
+                    id='pack-name'
+                    value={editing.name || ''}
+                    maxLength={128}
+                    onChange={(e) =>
+                      setEditing({ ...editing, name: e.target.value })
+                    }
+                  />
+                </div>
+                <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
+                  <div className='space-y-1'>
+                    <Label htmlFor='pack-price'>{t('Amount')} (USD)</Label>
+                    <Input
+                      id='pack-price'
+                      type='number'
+                      step='0.01'
+                      value={editing.price ?? 0}
+                      onChange={(e) =>
+                        setEditing({
+                          ...editing,
+                          price: Number(e.target.value) || 0,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className='space-y-1'>
+                    <Label htmlFor='pack-quota'>{t('Quota')}</Label>
+                    <Input
+                      id='pack-quota'
+                      type='number'
+                      value={editing.quota ?? 0}
+                      onChange={(e) =>
+                        setEditing({
+                          ...editing,
+                          quota: Number(e.target.value) || 0,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
               </div>
-              <div className='space-y-1'>
-                <Label htmlFor='pack-quota'>{t('Quota')}</Label>
-                <Input
-                  id='pack-quota'
-                  type='number'
-                  value={editing.quota ?? 0}
-                  onChange={(e) =>
-                    setEditing({
-                      ...editing,
-                      quota: Number(e.target.value) || 0,
-                    })
-                  }
-                />
-              </div>
-            </div>
-            <Button
-              className='w-full'
-              disabled={saving}
-              onClick={() => void handleSave()}
-            >
-              {saving ? t('Processing') : t('Save')}
-            </Button>
-          </>
-        )}
-      </Dialog>
+              <SheetFooter className={sideDrawerFooterClassName()}>
+                <SheetClose render={<Button variant='outline' />}>
+                  {t('Close')}
+                </SheetClose>
+                <Button disabled={saving} onClick={() => void handleSave()}>
+                  {saving ? t('Processing') : t('Save')}
+                </Button>
+              </SheetFooter>
+            </>
+          )}
+        </SheetContent>
+      </Sheet>
 
       <ConfirmDialog
         open={!!deleteTarget}

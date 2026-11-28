@@ -16,31 +16,20 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import i18next from 'i18next'
 import { useState, useCallback } from 'react'
-import { toast } from 'sonner'
-
-import { handleServerError } from '@/lib/handle-server-error'
 
 import {
   calculateAmount,
   calculateStripeAmount,
   calculateWaffoAmount,
   calculateWaffoPancakeAmount,
-  requestPayment,
-  requestStripePayment,
   isApiSuccess,
 } from '../api'
-import {
-  isStripePayment,
-  isWaffoPayment,
-  isWaffoPancakePayment,
-  submitPaymentForm,
-} from '../lib'
+import { isStripePayment, isWaffoPayment, isWaffoPancakePayment } from '../lib'
 import type { AmountRequest, AmountResponse } from '../types'
 
 // ============================================================================
-// Payment Hook
+// Payment Amount Hook
 // ============================================================================
 
 type AmountCalculator = (request: AmountRequest) => Promise<AmountResponse>
@@ -84,9 +73,8 @@ export async function requestPaymentAmount(
 export function usePayment() {
   const [amount, setAmount] = useState<number>(0)
   const [calculating, setCalculating] = useState(false)
-  const [processing, setProcessing] = useState(false)
 
-  // Calculate payment amount
+  // Calculate the payable amount shown before the bill is created
   const calculatePaymentAmount = useCallback(
     async (topupAmount: number, paymentType: string) => {
       try {
@@ -107,64 +95,10 @@ export function usePayment() {
     []
   )
 
-  // Process payment
-  const processPayment = useCallback(
-    async (topupAmount: number, paymentType: string) => {
-      try {
-        setProcessing(true)
-
-        const isStripe = isStripePayment(paymentType)
-        const amount = Math.floor(topupAmount)
-
-        const response = isStripe
-          ? await requestStripePayment({
-              amount,
-              payment_method: 'stripe',
-            })
-          : await requestPayment({
-              amount,
-              payment_method: paymentType,
-            })
-
-        if (!isApiSuccess(response)) {
-          handleServerError(response, i18next.t('Payment request failed'))
-          return false
-        }
-
-        // Handle Stripe payment
-        if (isStripe && response.data?.pay_link) {
-          window.open(response.data.pay_link as string, '_blank')
-          toast.success(i18next.t('Redirecting to payment page...'))
-          return true
-        }
-
-        // Handle non-Stripe payment
-        if (!isStripe && response.data) {
-          const url = (response as unknown as { url?: string }).url
-          if (url) {
-            submitPaymentForm(url, response.data)
-            toast.success(i18next.t('Redirecting to payment page...'))
-            return true
-          }
-        }
-
-        return false
-      } catch (error) {
-        handleServerError(error, i18next.t('Payment request failed'))
-        return false
-      } finally {
-        setProcessing(false)
-      }
-    },
-    []
-  )
-
   return {
     amount,
     calculating,
-    processing,
     calculatePaymentAmount,
-    processPayment,
     setAmount,
   }
 }

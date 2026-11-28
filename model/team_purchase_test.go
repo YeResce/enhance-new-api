@@ -270,6 +270,203 @@ func TestTeamSeatUnitPrice(t *testing.T) {
 	assert.Equal(t, 0.0, teamSeatUnitPrice(50, start, end, end+1, false), "expired cycle charges nothing")
 }
 
+// The team purchase flows are bill-first: creating the order quotes the price
+// and charges/grants nothing; paying charges the quoted amount and fulfills it
+// exactly once.
+func TestCreateTeamOrderSeatBillFlow(t *testing.T) {
+	truncateTables(t)
+
+	team, err := CreateTeamWithOwner(1, "Alpha")
+	require.NoError(t, err)
+	plan := insertTeamPlan(t, false)
+	payer := insertPayer(t, 1, "owner", 200_000_000)
+
+	order, err := CreateTeamOrder(payer.Id, TeamOrderKindSeat, team.Id, plan.Id, 3, 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, TeamOrderStatusPending, order.Status)
+	assert.Equal(t, 150.0, order.Money, "first purchase quotes the full monthly price")
+	assert.NotEmpty(t, order.TradeNo)
+
+	payerAfter, err := GetUserById(1, true)
+	require.NoError(t, err)
+	assert.Equal(t, 200_000_000, payerAfter.Quota, "creating the bill charges nothing")
+	_, err = GetRunningTeamSubscriptionByTeamId(team.Id)
+	require.ErrorIs(t, err, ErrTeamSubscriptionNotFound, "creating the bill starts no subscription")
+	seats, err := ListTeamSeats(team.Id)
+	require.NoError(t, err)
+	assert.Empty(t, seats, "creating the bill books no seats")
+
+	require.NoError(t, PayTeamOrderWithBalance(payer.Id, order.TradeNo))
+
+	paid, err := GetTeamOrderByTradeNo(order.TradeNo)
+	require.NoError(t, err)
+	assert.Equal(t, TeamOrderStatusSuccess, paid.Status)
+	assert.Equal(t, 150.0, paid.Money, "the order keeps its quoted amount")
+
+	payerAfter, err = GetUserById(1, true)
+	require.NoError(t, err)
+	assert.Equal(t, 200_000_000-75_000_000, payerAfter.Quota, "the quoted 150 USD = 75M quota was charged")
+
+	sub, err := GetRunningTeamSubscriptionByTeamId(team.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 3, sub.SeatCount)
+	seats, err = ListTeamSeats(team.Id)
+	require.NoError(t, err)
+	require.Len(t, seats, 3)
+	for _, seat := range seats {
+		assert.Equal(t, 50.0, seat.PaidPrice, "seats are booked at the quoted unit price")
+	}
+
+	err = PayTeamOrderWithBalance(payer.Id, order.TradeNo)
+	require.ErrorIs(t, err, ErrBillNotPayable, "a second payment must fail")
+	payerAfter, err = GetUserById(1, true)
+	require.NoError(t, err)
+	assert.Equal(t, 200_000_000-75_000_000, payerAfter.Quota, "a failed second payment charges nothing")
+}
+
+func TestCreateTeamOrderRenewalBillFlow(t *testing.T) {
+	truncateTables(t)
+
+	team, err := CreateTeamWithOwner(1, "Alpha")
+	require.NoError(t, err)
+	plan := insertTeamPlan(t, false)
+	payer := insertPayer(t, 1, "owner", 200_000_000)
+	_, err = PurchaseTeamSeatsWithBalance(payer.Id, team.Id, plan.Id, 2)
+	require.NoError(t, err)
+	subBefore, err := GetRunningTeamSubscriptionByTeamId(team.Id)
+	require.NoError(t, err)
+	quotaAfterPurchase := 200_000_000 - 50_000_000
+
+	order, err := CreateTeamOrder(payer.Id, TeamOrderKindRenewal, team.Id, 0, 0, 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, TeamOrderStatusPending, order.Status)
+	assert.Equal(t, 50.0, order.Money, "only the active owner seat is renewed")
+	assert.Equal(t, 1, order.Seats)
+
+	payerAfter, err := GetUserById(1, true)
+	require.NoError(t, err)
+	assert.Equal(t, quotaAfterPurchase, payerAfter.Quota, "creating the bill charges nothing")
+	subUnchanged, err := GetRunningTeamSubscriptionByTeamId(team.Id)
+	require.NoError(t, err)
+	assert.Equal(t, subBefore.EndTime, subUnchanged.EndTime, "creating the bill does not renew")
+
+	require.NoError(t, PayTeamOrderWithBalance(payer.Id, order.TradeNo))
+
+	subAfter, err := GetRunningTeamSubscriptionByTeamId(team.Id)
+	require.NoError(t, err)
+	assert.Equal(t, subBefore.EndTime+(subBefore.CycleEnd-subBefore.CycleStart), subAfter.EndTime, "payment extends the cycle")
+	assert.Equal(t, 1, subAfter.SeatCount)
+
+	paid, err := GetTeamOrderByTradeNo(order.TradeNo)
+	require.NoError(t, err)
+	assert.Equal(t, TeamOrderStatusSuccess, paid.Status)
+
+	// The pending bill is completed in place; no duplicate renewal order.
+	var renewalOrders int64
+	require.NoError(t, DB.Model(&TeamOrder{}).
+		Where("team_id = ? AND kind = ? AND status = ?", team.Id, TeamOrderKindRenewal, TeamOrderStatusSuccess).
+		Count(&renewalOrders).Error)
+	assert.Equal(t, int64(1), renewalOrders)
+
+	// 200 - 50 (2 seats) - 25 (renewal) + 25 (one unactivated seat refunded
+	// at payment time, §4.7) = 150 USD.
+	payerAfter, err = GetUserById(1, true)
+	require.NoError(t, err)
+	assert.Equal(t, 150_000_000, payerAfter.Quota)
+}
+
+func TestCreateTeamOrderAddonBillFlow(t *testing.T) {
+	truncateTables(t)
+
+	team, err := CreateTeamWithOwner(1, "Alpha")
+	require.NoError(t, err)
+	plan := insertTeamPlan(t, false)
+	payer := insertPayer(t, 1, "owner", 200_000_000)
+	_, err = PurchaseTeamSeatsWithBalance(payer.Id, team.Id, plan.Id, 1)
+	require.NoError(t, err)
+	ownerRuntime, err := GetTeamRuntime(1)
+	require.NoError(t, err)
+
+	pack := &TeamQuotaPack{Name: "Boost", Price: 10, Quota: 5_000_000}
+	require.NoError(t, pack.Insert())
+
+	order, err := CreateTeamOrder(payer.Id, TeamOrderKindAddon, team.Id, 0, 0, pack.Id, ownerRuntime.Seat.Id)
+	require.NoError(t, err)
+	assert.Equal(t, TeamOrderStatusPending, order.Status)
+	assert.Equal(t, 10.0, order.Money)
+
+	seatBefore, err := GetTeamSeatById(team.Id, ownerRuntime.Seat.Id)
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), seatBefore.AddonBalance, "creating the bill credits no add-on quota")
+	payerAfter, err := GetUserById(1, true)
+	require.NoError(t, err)
+	assert.Equal(t, 200_000_000-25_000_000, payerAfter.Quota, "creating the bill charges nothing")
+
+	require.NoError(t, PayTeamOrderWithBalance(payer.Id, order.TradeNo))
+
+	paid, err := GetTeamOrderByTradeNo(order.TradeNo)
+	require.NoError(t, err)
+	assert.Equal(t, TeamOrderStatusSuccess, paid.Status)
+	seatAfter, err := GetTeamSeatById(team.Id, ownerRuntime.Seat.Id)
+	require.NoError(t, err)
+	assert.Equal(t, int64(5_000_000), seatAfter.AddonBalance)
+	payerAfter, err = GetUserById(1, true)
+	require.NoError(t, err)
+	assert.Equal(t, 200_000_000-25_000_000-5_000_000, payerAfter.Quota, "the quoted 10 USD = 5M quota was charged")
+}
+
+func TestPayTeamOrderInsufficientBalance(t *testing.T) {
+	truncateTables(t)
+
+	team, err := CreateTeamWithOwner(1, "Alpha")
+	require.NoError(t, err)
+	plan := insertTeamPlan(t, false)
+	insertPayer(t, 1, "owner", 1_000)
+
+	order, err := CreateTeamOrder(1, TeamOrderKindSeat, team.Id, plan.Id, 1, 0, 0)
+	require.NoError(t, err)
+
+	err = PayTeamOrderWithBalance(1, order.TradeNo)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Insufficient balance")
+
+	pending, err := GetTeamOrderByTradeNo(order.TradeNo)
+	require.NoError(t, err)
+	assert.Equal(t, TeamOrderStatusPending, pending.Status, "an unpaid bill stays pending")
+
+	payerAfter, err := GetUserById(1, true)
+	require.NoError(t, err)
+	assert.Equal(t, 1_000, payerAfter.Quota, "a failed payment charges nothing")
+	_, err = GetRunningTeamSubscriptionByTeamId(team.Id)
+	require.ErrorIs(t, err, ErrTeamSubscriptionNotFound)
+
+	// Another user cannot pay a bill that is not theirs.
+	err = PayTeamOrderWithBalance(2, order.TradeNo)
+	require.ErrorIs(t, err, ErrBillNotFound)
+}
+
+func TestCreateTeamOrderRejectsInvalidQuote(t *testing.T) {
+	truncateTables(t)
+
+	team, err := CreateTeamWithOwner(1, "Alpha")
+	require.NoError(t, err)
+	plan := insertTeamPlan(t, false)
+	plan.MinSeats = 2
+	require.NoError(t, plan.Update())
+	insertPayer(t, 1, "owner", 200_000_000)
+
+	_, err = CreateTeamOrder(1, TeamOrderKindSeat, team.Id, plan.Id, 1, 0, 0)
+	require.Error(t, err, "a seat order below the plan minimum is rejected")
+	_, err = CreateTeamOrder(1, TeamOrderKindRenewal, team.Id, 0, 0, 0, 0)
+	require.Error(t, err, "a renewal without a subscription is rejected")
+	_, err = CreateTeamOrder(1, "unknown", team.Id, 0, 0, 0, 0)
+	require.Error(t, err, "an unknown order kind is rejected")
+
+	var orderCount int64
+	require.NoError(t, DB.Model(&TeamOrder{}).Count(&orderCount).Error)
+	assert.Zero(t, orderCount, "a rejected quote creates no order")
+}
+
 func TestRefundUnactivatedTeamSeatsIdempotent(t *testing.T) {
 	truncateTables(t)
 

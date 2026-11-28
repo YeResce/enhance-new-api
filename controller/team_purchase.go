@@ -5,24 +5,16 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
 
-type PurchaseTeamSeatsRequest struct {
-	TeamId int `json:"team_id"`
-	PlanId int `json:"plan_id"`
-	Seats  int `json:"seats"`
-}
-
-type RenewTeamRequest struct {
-	TeamId int `json:"team_id"`
-}
-
-type PurchaseTeamPackRequest struct {
-	TeamId int `json:"team_id"`
-	PackId int `json:"pack_id"`
-	SeatId int `json:"seat_id"`
+type CreateTeamOrderRequest struct {
+	Kind   string `json:"kind"`
+	TeamId int    `json:"team_id"`
+	PlanId int    `json:"plan_id"`
+	Seats  int    `json:"seats"`
+	PackId int    `json:"pack_id"`
+	SeatId int    `json:"seat_id"`
 }
 
 type AdminTeamPlanRequest struct {
@@ -45,7 +37,11 @@ func GetTeamPlans(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, plans)
+	result := make([]PublicTeamService, 0, len(plans))
+	for _, plan := range plans {
+		result = append(result, publicTeamService(plan))
+	}
+	common.ApiSuccess(c, result)
 }
 
 func GetTeamSubscription(c *gin.Context) {
@@ -115,13 +111,27 @@ func SetMemberBaseLimit(c *gin.Context) {
 	common.ApiSuccess(c, nil)
 }
 
-func PurchaseTeamSeats(c *gin.Context) {
+// CreateTeamOrder creates a pending team bill for a seat purchase, renewal or
+// add-on pack. Nothing is charged here: the payer confirms the bill on the bill
+// detail page, which charges the wallet and fulfills the purchase later.
+func CreateTeamOrder(c *gin.Context) {
 	if !requirePaymentCompliance(c) {
 		return
 	}
-	userId := c.GetInt("id")
-	var req PurchaseTeamSeatsRequest
-	if err := c.ShouldBindJSON(&req); err != nil || req.PlanId <= 0 || req.Seats <= 0 {
+	var req CreateTeamOrderRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if req.Kind != model.TeamOrderKindSeat && req.Kind != model.TeamOrderKindRenewal && req.Kind != model.TeamOrderKindAddon {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if req.Kind == model.TeamOrderKindSeat && (req.PlanId <= 0 || req.Seats <= 0) {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if req.Kind == model.TeamOrderKindAddon && req.PackId <= 0 {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
@@ -131,36 +141,12 @@ func PurchaseTeamSeats(c *gin.Context) {
 	if !ok {
 		return
 	}
-	money, err := model.PurchaseTeamSeatsWithBalance(userId, runtime.Team.Id, req.PlanId, req.Seats)
+	order, err := model.CreateTeamOrder(c.GetInt("id"), req.Kind, runtime.Team.Id, req.PlanId, req.Seats, req.PackId, req.SeatId)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	service.NotifyTeamPurchase(userId, fmt.Sprintf("%s: %d seats, $%.2f", runtime.Team.Name, req.Seats, money))
-	common.ApiSuccess(c, gin.H{"money": money})
-}
-
-func RenewTeamSubscription(c *gin.Context) {
-	if !requirePaymentCompliance(c) {
-		return
-	}
-	userId := c.GetInt("id")
-	var req RenewTeamRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		common.ApiErrorT(c, "Invalid parameters")
-		return
-	}
-	runtime, ok := requireTeamCapabilityForTeam(c, model.TeamCapabilityManageBilling, req.TeamId)
-	if !ok {
-		return
-	}
-	money, err := model.RenewTeamSubscription(userId, runtime.Team.Id)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	service.NotifyTeamPurchase(userId, fmt.Sprintf("%s renewal: $%.2f", runtime.Team.Name, money))
-	common.ApiSuccess(c, gin.H{"money": money})
+	common.ApiSuccess(c, gin.H{"trade_no": order.TradeNo, "money": order.Money})
 }
 
 func ListTeamPacks(c *gin.Context) {
@@ -178,28 +164,6 @@ func ListTeamPacks(c *gin.Context) {
 	}
 	sharedPool := runtime.Snapshot != nil && runtime.Snapshot.SharedPoolEnabled
 	common.ApiSuccess(c, gin.H{"packs": packs, "shared_pool": sharedPool})
-}
-
-func PurchaseTeamPack(c *gin.Context) {
-	if !requirePaymentCompliance(c) {
-		return
-	}
-	userId := c.GetInt("id")
-	var req PurchaseTeamPackRequest
-	if err := c.ShouldBindJSON(&req); err != nil || req.PackId <= 0 {
-		common.ApiErrorT(c, "Invalid parameters")
-		return
-	}
-	runtime, ok := requireTeamCapabilityForTeam(c, model.TeamCapabilityManageBilling, req.TeamId)
-	if !ok {
-		return
-	}
-	if err := model.PurchaseTeamQuotaPackWithBalance(userId, runtime.Team.Id, req.PackId, req.SeatId); err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	service.NotifyTeamPurchase(userId, fmt.Sprintf("%s add-on pack #%d", runtime.Team.Name, req.PackId))
-	common.ApiSuccess(c, nil)
 }
 
 // requireTeamCapabilityForTeam checks the capability against the team the

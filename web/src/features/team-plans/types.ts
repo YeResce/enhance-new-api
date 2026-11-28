@@ -16,30 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { PublicTeamService } from '@/features/service-catalog/types'
+
 export interface ApiResponse<T = unknown> {
   success: boolean
   message?: string
   data?: T
 }
 
-export interface TeamPlanRecord {
-  id: number
-  title: string
-  subtitle?: string
-  price_per_seat: number
-  quota_per_seat: number
-  duration_months: number
-  min_seats: number
-  max_seats: number
-  shared_pool_enabled: boolean
-  group_ratios?: string
-  model_ratios?: string
-  allowed_models?: string
-  release_threshold: number
-  max_keys_per_member: number
-  enabled: boolean
-  sort_order: number
-}
+export type TeamPlanRecord = PublicTeamService
 
 export interface TeamSelfMember {
   id: number
@@ -69,10 +54,4 @@ export interface TeamSelfData {
 
 export interface CreateTeamRequest {
   name: string
-}
-
-export interface PurchaseTeamSeatsRequest {
-  team_id?: number
-  plan_id: number
-  seats: number
 }

@@ -37,6 +37,7 @@ var accessTokenExemptRoutes = []string{
 	"GET /api/ratio_config",
 	"GET /api/user/groups",
 	"GET /api/team/plans",
+	"GET /api/service-catalog",
 
 	// Anonymous account entry points.
 	"GET /api/verification",

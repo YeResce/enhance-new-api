@@ -128,6 +128,10 @@ export function SidebarModulesSection({
         title: t('Wallet'),
         description: t('Top up balance and view billing history.'),
       },
+      bill: {
+        title: t('Bills'),
+        description: t('Subscription bills and top-up history.'),
+      },
       personal: {
         title: t('Profile'),
         description: t('Personal settings and profile management.'),

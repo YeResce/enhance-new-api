@@ -111,6 +111,14 @@ type WaffoPayRequest struct {
 	PayMethodName  string `json:"pay_method_name"`  // Deprecated: 兼容旧前端，优先使用 pay_method_index
 }
 
+// waffoTopUpProviderPayload is stored in TopUp.ProviderPayload when the bill is
+// created. The payment method index is -1 when Waffo selects the method itself.
+type waffoTopUpProviderPayload struct {
+	PayMethodIndex int    `json:"waffo_pay_method_index"`
+	PayMethodType  string `json:"waffo_pay_method_type"`
+	PayMethodName  string `json:"waffo_pay_method_name"`
+}
+
 func RequestWaffoAmount(c *gin.Context) {
 	var req WaffoPayRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -143,47 +151,32 @@ func RequestWaffoAmount(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "success", "data": strconv.FormatFloat(payMoney, 'f', 2, 64)})
 }
 
-// RequestWaffoPay 创建 Waffo 支付订单
-func RequestWaffoPay(c *gin.Context) {
+func createWaffoTopUpBill(c *gin.Context, userId int, req *CreateTopUpBillRequest) (*model.TopUp, error) {
 	if !setting.WaffoEnabled {
-		paymentError(c, common.NewMessage("Waffo payment is not enabled"))
-		return
-	}
-
-	var req WaffoPayRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		paymentError(c, common.NewMessage("Invalid parameters"))
-		return
+		return nil, common.NewMessage("Waffo payment is not enabled")
 	}
 	waffoMinTopup := int64(setting.WaffoMinTopUp)
 	if req.Amount < waffoMinTopup {
-		paymentError(c, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": waffoMinTopup}))
-		return
+		return nil, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": waffoMinTopup})
 	}
-	id := c.GetInt("id")
-	if rejectInvalidTopUpQuota(c, id, req.Amount) {
-		return
-	}
-
-	user, err := model.GetUserById(id, false)
-	if err != nil || user == nil {
-		paymentError(c, common.NewMessage("User does not exist"))
-		return
+	if err := validateUserTopUpQuota(userId, req.Amount); err != nil {
+		return nil, err
 	}
 
 	// 从服务端配置查找支付方式，客户端只传索引或旧字段
 	var resolvedPayMethodType, resolvedPayMethodName string
+	payMethodIndex := -1
 	methods := setting.GetWaffoPayMethods()
 	if req.PayMethodIndex != nil {
 		// 新协议：按索引查找
 		idx := *req.PayMethodIndex
 		if idx < 0 || idx >= len(methods) {
-			logger.LogWarn(c.Request.Context(), common.LogText("Waffo invalid payment method index user_id=%d pay_method_index=%d method_count=%d", id, idx, len(methods)))
-			paymentError(c, common.NewMessage("Unsupported payment method"))
-			return
+			logger.LogWarn(c.Request.Context(), common.LogText("Waffo invalid payment method index user_id=%d pay_method_index=%d method_count=%d", userId, idx, len(methods)))
+			return nil, common.NewMessage("Unsupported payment method")
 		}
 		resolvedPayMethodType = methods[idx].PayMethodType
 		resolvedPayMethodName = methods[idx].PayMethodName
+		payMethodIndex = idx
 	} else if req.PayMethodType != "" {
 		// 兼容旧前端：验证客户端传的值在服务端列表中
 		valid := false
@@ -196,23 +189,27 @@ func RequestWaffoPay(c *gin.Context) {
 			}
 		}
 		if !valid {
-			logger.LogWarn(c.Request.Context(), common.LogText("Waffo invalid payment method user_id=%d pay_method_type=%s pay_method_name=%q", id, req.PayMethodType, req.PayMethodName))
-			paymentError(c, common.NewMessage("Unsupported payment method"))
-			return
+			logger.LogWarn(c.Request.Context(), common.LogText("Waffo invalid payment method user_id=%d pay_method_type=%s pay_method_name=%q", userId, req.PayMethodType, req.PayMethodName))
+			return nil, common.NewMessage("Unsupported payment method")
 		}
 	}
 	// resolvedPayMethodType/Name 为空时，Waffo 自动选择支付方式
 
-	group, _ := model.GetUserGroup(id, true)
+	group, _ := model.GetUserGroup(userId, true)
 	payMoney := getWaffoPayMoney(float64(req.Amount), group)
 	if payMoney < 0.01 {
-		paymentError(c, common.NewMessage("Payment amount is too low"))
-		return
+		return nil, common.NewMessage("Payment amount is too low")
 	}
 
-	// 生成唯一订单号，paymentRequestId 与 merchantOrderId 保持一致，简化追踪
-	merchantOrderId := fmt.Sprintf("WAFFO-%d-%d-%s", id, time.Now().UnixMilli(), randstr.String(6))
-	paymentRequestId := merchantOrderId
+	payload, err := common.Marshal(waffoTopUpProviderPayload{
+		PayMethodIndex: payMethodIndex,
+		PayMethodType:  resolvedPayMethodType,
+		PayMethodName:  resolvedPayMethodName,
+	})
+	if err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Waffo failed to encode top-up provider payload user_id=%d error=%q", userId, err.Error()))
+		return nil, common.NewMessage("Failed to create order")
+	}
 
 	// Token 模式下归一化 Amount（存等价美元/CNY 数量，避免 RechargeWaffo 双重放大）
 	amount := req.Amount
@@ -220,48 +217,58 @@ func RequestWaffoPay(c *gin.Context) {
 		amount = max(int64(float64(req.Amount)/common.QuotaPerUnit), 1)
 	}
 
-	// 创建本地订单
+	// 生成唯一订单号，paymentRequestId 与 merchantOrderId 保持一致，简化追踪
 	topUp := &model.TopUp{
-		UserId:          id,
+		UserId:          userId,
 		Amount:          amount,
 		Money:           payMoney,
-		TradeNo:         merchantOrderId,
+		TradeNo:         fmt.Sprintf("WAFFO-%d-%d-%s", userId, time.Now().UnixMilli(), randstr.String(6)),
 		PaymentMethod:   model.PaymentMethodWaffo,
 		PaymentProvider: model.PaymentProviderWaffo,
-		CreateTime:      time.Now().Unix(),
+		CreateTime:      common.GetTimestamp(),
 		Status:          common.TopUpStatusPending,
+		ProviderPayload: string(payload),
 	}
 	if err := topUp.Insert(); err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Waffo failed to create top-up order user_id=%d trade_no=%s amount=%d error=%q", id, merchantOrderId, req.Amount, err.Error()))
-		paymentError(c, common.NewMessage("Failed to create order"))
-		return
+		logger.LogError(c.Request.Context(), common.LogText("Waffo failed to create top-up order user_id=%d trade_no=%s amount=%d error=%q", userId, topUp.TradeNo, req.Amount, err.Error()))
+		return nil, common.NewMessage("Failed to create order")
+	}
+	logger.LogInfo(c.Request.Context(), common.LogText("Waffo top-up order created user_id=%d trade_no=%s amount=%d money=%.2f pay_method_type=%s pay_method_name=%q", userId, topUp.TradeNo, req.Amount, payMoney, resolvedPayMethodType, resolvedPayMethodName))
+	return topUp, nil
+}
+
+// payTopUpBillWaffo creates the Waffo order for a pending top-up bill using the
+// payment method snapshot stored when the bill was created.
+func payTopUpBillWaffo(c *gin.Context, topUp *model.TopUp) (*BillPaymentInstruction, error) {
+	var payload waffoTopUpProviderPayload
+	if err := common.UnmarshalJsonStr(topUp.ProviderPayload, &payload); err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Waffo failed to parse stored top-up provider payload trade_no=%s error=%q", topUp.TradeNo, err.Error()))
+		return nil, common.NewMessage("Payment configuration error")
+	}
+
+	user, err := model.GetUserById(topUp.UserId, false)
+	if err != nil || user == nil {
+		return nil, common.NewMessage("User does not exist")
 	}
 
 	sdk, err := getWaffoSDK()
 	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Waffo SDK initialization failed user_id=%d trade_no=%s error=%q", id, merchantOrderId, err.Error()))
-		topUp.Status = common.TopUpStatusFailed
-		_ = topUp.Update()
-		paymentError(c, common.NewMessage("Payment configuration error"))
-		return
+		logger.LogError(c.Request.Context(), common.LogText("Waffo SDK initialization failed user_id=%d trade_no=%s error=%q", topUp.UserId, topUp.TradeNo, err.Error()))
+		return nil, common.NewMessage("Payment configuration error")
 	}
 
-	callbackAddr := service.GetCallbackAddress()
-	notifyUrl := callbackAddr + "/api/waffo/webhook"
+	notifyUrl := service.GetCallbackAddress() + "/api/waffo/webhook"
 	if setting.WaffoNotifyUrl != "" {
 		notifyUrl = setting.WaffoNotifyUrl
 	}
-	returnUrl := paymentReturnPath("/wallet?show_history=true")
-	if setting.WaffoReturnUrl != "" {
-		returnUrl = setting.WaffoReturnUrl
-	}
+	returnUrl := paymentReturnPath(billPagePath(topUp.TradeNo))
 
 	currency := getWaffoCurrency()
-	goodsInfo := buildWaffoTopUpGoodsInfo(req.Amount)
+	goodsInfo := buildWaffoTopUpGoodsInfo(topUp.Amount)
 	createParams := &order.CreateOrderParams{
-		PaymentRequestID: paymentRequestId,
-		MerchantOrderID:  merchantOrderId,
-		OrderAmount:      formatWaffoAmount(payMoney, currency),
+		PaymentRequestID: topUp.TradeNo,
+		MerchantOrderID:  topUp.TradeNo,
+		OrderAmount:      formatWaffoAmount(topUp.Money, currency),
 		OrderCurrency:    currency,
 		OrderDescription: goodsInfo.GoodsName,
 		OrderRequestedAt: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
@@ -276,8 +283,8 @@ func RequestWaffoPay(c *gin.Context) {
 		},
 		PaymentInfo: &order.PaymentInfo{
 			ProductName:   "ONE_TIME_PAYMENT",
-			PayMethodType: resolvedPayMethodType,
-			PayMethodName: resolvedPayMethodName,
+			PayMethodType: payload.PayMethodType,
+			PayMethodName: payload.PayMethodName,
 		},
 		GoodsInfo:          goodsInfo,
 		SuccessRedirectURL: returnUrl,
@@ -285,35 +292,28 @@ func RequestWaffoPay(c *gin.Context) {
 	}
 	resp, err := sdk.Order().Create(c.Request.Context(), createParams, nil)
 	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Waffo failed to create order user_id=%d trade_no=%s error=%q", id, merchantOrderId, err.Error()))
-		topUp.Status = common.TopUpStatusFailed
-		_ = topUp.Update()
-		paymentError(c, common.NewMessage("Failed to start payment"))
-		return
+		logger.LogError(c.Request.Context(), common.LogText("Waffo failed to create order user_id=%d trade_no=%s error=%q", topUp.UserId, topUp.TradeNo, err.Error()))
+		return nil, common.NewMessage("Failed to start payment")
 	}
 	if !resp.IsSuccess() {
-		logger.LogWarn(c.Request.Context(), common.LogText("Waffo order creation rejected user_id=%d trade_no=%s code=%s message=%q response=%q", id, merchantOrderId, resp.Code, resp.Message, common.GetJsonString(resp)))
-		topUp.Status = common.TopUpStatusFailed
-		_ = topUp.Update()
-		paymentError(c, common.NewMessage("Failed to start payment"))
-		return
+		logger.LogWarn(c.Request.Context(), common.LogText("Waffo order creation rejected user_id=%d trade_no=%s code=%s message=%q response=%q", topUp.UserId, topUp.TradeNo, resp.Code, resp.Message, common.GetJsonString(resp)))
+		return nil, common.NewMessage("Failed to start payment")
 	}
 
 	orderData := resp.GetData()
-	logger.LogInfo(c.Request.Context(), common.LogText("Waffo top-up order created user_id=%d trade_no=%s amount=%d money=%.2f pay_method_type=%s pay_method_name=%q", id, merchantOrderId, req.Amount, payMoney, resolvedPayMethodType, resolvedPayMethodName))
-
 	paymentUrl := orderData.FetchRedirectURL()
 	if paymentUrl == "" {
 		paymentUrl = orderData.OrderAction
 	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"message": "success",
-		"data": gin.H{
-			"payment_url": paymentUrl,
-			"order_id":    merchantOrderId,
-		},
-	})
+	if paymentUrl == "" {
+		logger.LogError(c.Request.Context(), common.LogText("Waffo failed to create order user_id=%d trade_no=%s error=%q", topUp.UserId, topUp.TradeNo, "empty payment url"))
+		return nil, common.NewMessage("Failed to start payment")
+	}
+	return &BillPaymentInstruction{
+		Kind:   BillInstructionRedirect,
+		URL:    paymentUrl,
+		NewTab: true,
+	}, nil
 }
 
 // webhookPayloadWithSubInfo 扩展 PAYMENT_NOTIFICATION，包含 SDK 未定义的 subscriptionInfo 字段

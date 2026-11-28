@@ -96,10 +96,6 @@ var EmailLoginAuthServerList = []string{
 var DebugEnabled bool
 var MemoryCacheEnabled bool
 
-// DemoSeedEnabled lets a development deployment insert the subscription demo
-// catalog into an empty database; it is never enabled by default.
-var DemoSeedEnabled bool
-
 var LogConsumeEnabled = true
 
 var TLSInsecureSkipVerify bool
@@ -279,8 +275,9 @@ const (
 )
 
 const (
-	TopUpStatusPending = "pending"
-	TopUpStatusSuccess = "success"
-	TopUpStatusFailed  = "failed"
-	TopUpStatusExpired = "expired"
+	TopUpStatusPending   = "pending"
+	TopUpStatusSuccess   = "success"
+	TopUpStatusFailed    = "failed"
+	TopUpStatusExpired   = "expired"
+	TopUpStatusCancelled = "cancelled"
 )

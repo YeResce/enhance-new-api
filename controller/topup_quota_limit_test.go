@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -200,4 +201,125 @@ func TestStripeCreditedQuotaIncludesGroupRatio(t *testing.T) {
 
 	require.NoError(t, common.UpdateTopupGroupRatioByJSONString(`{"free":0}`))
 	assert.True(t, decimal.NewFromInt(500000).Equal(getStripeCreditedQuota(1, "free")))
+}
+
+// TestCreateTopUpBillCreatesPendingOrderWithoutCheckout protects the bill-first
+// contract: creating a top-up bill only stores a pending order with the chosen
+// provider parameters, and the bill page starts the checkout later. Neither
+// Stripe nor Creem is configured here, so the removed direct-pay handlers would
+// have failed before creating an order.
+func TestCreateTopUpBillCreatesPendingOrderWithoutCheckout(t *testing.T) {
+	oldQuotaPerUnit := common.QuotaPerUnit
+	oldDisplayType := operation_setting.GetGeneralSetting().QuotaDisplayType
+	oldPaymentSetting := *operation_setting.GetPaymentSetting()
+	oldCreemProducts := setting.CreemProducts
+	oldDB := model.DB
+
+	common.QuotaPerUnit = 500000
+	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
+	operation_setting.GetPaymentSetting().ComplianceConfirmed = true
+	operation_setting.GetPaymentSetting().ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
+	setting.CreemProducts = `[{"productId":"prod_test","name":"Test product","price":2.5,"currency":"USD","quota":1000}]`
+
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.TopUp{}))
+	model.DB = db
+	t.Cleanup(func() {
+		common.QuotaPerUnit = oldQuotaPerUnit
+		operation_setting.GetGeneralSetting().QuotaDisplayType = oldDisplayType
+		*operation_setting.GetPaymentSetting() = oldPaymentSetting
+		setting.CreemProducts = oldCreemProducts
+		model.DB = oldDB
+		sqlDB, dbErr := db.DB()
+		if dbErr == nil {
+			require.NoError(t, sqlDB.Close())
+		}
+	})
+
+	require.NoError(t, model.DB.Create(&model.User{
+		Id:       42,
+		Username: "topup_bill_user",
+		Group:    "default",
+		Status:   common.UserStatusEnabled,
+	}).Error)
+
+	testCases := []struct {
+		name         string
+		body         string
+		wantProvider string
+		wantMethod   string
+		wantAmount   int64
+		wantMoney    float64
+		wantPayload  string
+	}{
+		{
+			name:         "stripe stores a pending order instead of a checkout link",
+			body:         `{"amount":10,"payment_method":"stripe"}`,
+			wantProvider: model.PaymentProviderStripe,
+			wantMethod:   model.PaymentMethodStripe,
+			wantAmount:   10,
+			wantMoney:    10,
+		},
+		{
+			name:         "creem stores the chosen product for the bill page checkout",
+			body:         `{"amount":0,"payment_method":"creem","product_id":"prod_test"}`,
+			wantProvider: model.PaymentProviderCreem,
+			wantMethod:   model.PaymentMethodCreem,
+			wantAmount:   1000,
+			wantMoney:    2.5,
+			wantPayload:  `{"creem_product_id":"prod_test"}`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			ctx.Set("id", 42)
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/api/bill/topup", strings.NewReader(tc.body))
+			ctx.Request.Header.Set("Content-Type", "application/json")
+
+			CreateTopUpBill(ctx)
+
+			require.Equal(t, http.StatusOK, recorder.Code)
+			var response struct {
+				Success bool `json:"success"`
+				Data    struct {
+					TradeNo string `json:"trade_no"`
+				} `json:"data"`
+			}
+			require.NoError(t, common.UnmarshalJsonStr(recorder.Body.String(), &response))
+			require.True(t, response.Success)
+			require.True(t, strings.HasPrefix(response.Data.TradeNo, "ref_"))
+
+			var topUp model.TopUp
+			require.NoError(t, model.DB.Where("trade_no = ?", response.Data.TradeNo).First(&topUp).Error)
+			assert.Equal(t, common.TopUpStatusPending, topUp.Status)
+			assert.Equal(t, tc.wantProvider, topUp.PaymentProvider)
+			assert.Equal(t, tc.wantMethod, topUp.PaymentMethod)
+			assert.Equal(t, tc.wantAmount, topUp.Amount)
+			assert.InDelta(t, tc.wantMoney, topUp.Money, 0.000001)
+			assert.Zero(t, topUp.CompleteTime)
+			if tc.wantPayload == "" {
+				assert.Empty(t, topUp.ProviderPayload)
+			} else {
+				assert.JSONEq(t, tc.wantPayload, topUp.ProviderPayload)
+			}
+		})
+	}
+}
+
+func TestPayTopUpBillRejectsBillThatIsNotPending(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+
+	instruction, err := PayTopUpBill(ctx, nil)
+	require.ErrorIs(t, err, model.ErrBillNotPayable)
+	assert.Nil(t, instruction)
+
+	instruction, err = PayTopUpBill(ctx, &model.TopUp{Status: common.TopUpStatusSuccess})
+	require.ErrorIs(t, err, model.ErrBillNotPayable)
+	assert.Nil(t, instruction)
 }

@@ -35,30 +35,26 @@ export interface ApiResponse<T = unknown> {
 export type TopupInfoResponse = ApiResponse<TopupInfo>
 export type RedemptionResponse = ApiResponse<number>
 export type AmountResponse = ApiResponse<string>
-export type PaymentResponse = ApiResponse<Record<string, unknown>> & {
-  url?: string
-}
-export type StripePaymentResponse = ApiResponse<{ pay_link: string }>
+/** Creating a top-up bill returns its trade number; payment happens on the bill page. */
+export type CreateTopUpBillResponse = ApiResponse<{ trade_no: string }>
 export type AffiliateCodeResponse = ApiResponse<string>
 export type AffiliateTransferResponse = ApiResponse
-export type CreemPaymentResponse = ApiResponse<{ checkout_url: string }>
-export type WaffoPaymentResponse = ApiResponse<
-  { payment_url?: string } | string
->
-export type WaffoPancakePaymentResponse = ApiResponse<
-  | {
-      checkout_url?: string
-      session_id?: string
-      expires_at?: number | string
-      order_id?: string
-      // Self-service session token + expiry — surfaced by the backend so
-      // future flows (refund / cancel from new-api's own UI) can use them
-      // without re-issuing checkout. Not consumed by the current handler.
-      token?: string
-      token_expires_at?: number | string
-    }
-  | string
->
+
+/**
+ * Top-up bill creation request. The payment provider (and, where relevant,
+ * the provider product/method) is chosen up front; the checkout itself starts
+ * only after confirming payment on the bill detail page.
+ */
+export interface CreateTopUpBillRequest {
+  /** Top-up amount in display units (ignored by fixed-price products). */
+  amount: number
+  /** Provider or gateway method identifier. */
+  payment_method: string
+  /** Creem product ID (Creem only). */
+  product_id?: string
+  /** Waffo payment method index (Waffo only). */
+  pay_method_index?: number
+}
 
 /**
  * Creem product configuration
@@ -74,16 +70,6 @@ export interface CreemProduct {
   quota: number
   /** Currency (USD or EUR) */
   currency: 'USD' | 'EUR'
-}
-
-/**
- * Creem payment request
- */
-export interface CreemPaymentRequest {
-  /** Creem product ID */
-  product_id: string
-  /** Payment method identifier */
-  payment_method: 'creem'
 }
 
 /**
@@ -177,34 +163,6 @@ export interface RedemptionRequest {
 }
 
 /**
- * Payment request parameters
- */
-export interface PaymentRequest {
-  /** Topup amount */
-  amount: number
-  /** Payment method identifier */
-  payment_method: string
-}
-
-/**
- * Waffo payment request parameters
- */
-export interface WaffoPaymentRequest {
-  /** Topup amount */
-  amount: number
-  /** Optional server-side Waffo payment method index */
-  pay_method_index?: number
-}
-
-/**
- * Waffo Pancake payment request parameters
- */
-export interface WaffoPancakePaymentRequest {
-  /** Topup amount */
-  amount: number
-}
-
-/**
  * Amount calculation request
  */
 export interface AmountRequest {
@@ -242,48 +200,4 @@ export interface UserWalletData {
   aff_count: number
   /** User group */
   group: string
-}
-
-/**
- * Topup record status
- */
-export type TopupStatus = 'success' | 'pending' | 'expired'
-
-/**
- * Topup billing record
- */
-export interface TopupRecord {
-  /** Record ID */
-  id: number
-  /** User ID */
-  user_id: number
-  /** Topup amount (quota) */
-  amount: number
-  /** Payment amount (actual money paid) */
-  money: number
-  /** Trade/order number */
-  trade_no: string
-  /** Payment method type */
-  payment_method: string
-  /** Creation timestamp */
-  create_time: number
-  /** Completion timestamp */
-  complete_time?: number
-  /** Payment status */
-  status: TopupStatus
-}
-
-/**
- * Billing history response
- */
-export interface BillingHistoryResponse {
-  items: TopupRecord[]
-  total: number
-}
-
-/**
- * Complete order request (admin only)
- */
-export interface CompleteOrderRequest {
-  trade_no: string
 }

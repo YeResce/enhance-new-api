@@ -126,11 +126,6 @@ func GetTopUpInfo(c *gin.Context) {
 	common.ApiSuccess(c, data)
 }
 
-type EpayRequest struct {
-	Amount        int64  `json:"amount"`
-	PaymentMethod string `json:"payment_method"`
-}
-
 type AmountRequest struct {
 	Amount int64 `json:"amount"`
 }
@@ -279,12 +274,29 @@ func paymentError(c *gin.Context, err error) {
 	c.JSON(http.StatusOK, body)
 }
 
-func rejectInvalidCreditedQuota(c *gin.Context, userId int, quota decimal.Decimal) bool {
+// validateUserCreditedQuota checks an explicit credited quota and the user's
+// remaining wallet capacity. It returns the error instead of answering so
+// callers that own the response shape (bill creation) can report it themselves.
+func validateUserCreditedQuota(userId int, quota decimal.Decimal) error {
 	creditedQuota, err := validateCreditedQuota(quota)
-	if err == nil {
-		err = model.ValidateTopUpQuotaCapacity(userId, creditedQuota)
-	}
 	if err != nil {
+		return err
+	}
+	return model.ValidateTopUpQuotaCapacity(userId, creditedQuota)
+}
+
+// validateUserTopUpQuota is validateUserCreditedQuota for an amount expressed
+// in the display type (currency or tokens).
+func validateUserTopUpQuota(userId int, amount int64) error {
+	creditedQuota, err := validateTopUpQuota(amount)
+	if err != nil {
+		return err
+	}
+	return model.ValidateTopUpQuotaCapacity(userId, creditedQuota)
+}
+
+func rejectInvalidCreditedQuota(c *gin.Context, userId int, quota decimal.Decimal) bool {
+	if err := validateUserCreditedQuota(userId, quota); err != nil {
 		paymentError(c, err)
 		return true
 	}
@@ -292,97 +304,169 @@ func rejectInvalidCreditedQuota(c *gin.Context, userId int, quota decimal.Decima
 }
 
 func rejectInvalidTopUpQuota(c *gin.Context, userId int, amount int64) bool {
-	creditedQuota, err := validateTopUpQuota(amount)
-	if err == nil {
-		err = model.ValidateTopUpQuotaCapacity(userId, creditedQuota)
-	}
-	if err != nil {
+	if err := validateUserTopUpQuota(userId, amount); err != nil {
 		paymentError(c, err)
 		return true
 	}
 	return false
 }
 
-func RequestEpay(c *gin.Context) {
-	var req EpayRequest
-	err := c.ShouldBindJSON(&req)
-	if err != nil {
+// CreateTopUpBillRequest is the console's wallet top-up bill request. The
+// payment provider is chosen up front together with provider-specific options
+// (Creem product, Waffo payment method); the provider checkout is only started
+// when the user confirms payment on the bill detail page.
+type CreateTopUpBillRequest struct {
+	Amount         int64  `json:"amount"`
+	PaymentMethod  string `json:"payment_method"`
+	ProductId      string `json:"product_id"`
+	PayMethodIndex *int   `json:"pay_method_index"`
+	// PayMethodType and PayMethodName are the deprecated Waffo payment-method
+	// fields kept for older clients; PayMethodIndex takes precedence.
+	PayMethodType string `json:"pay_method_type"`
+	PayMethodName string `json:"pay_method_name"`
+}
+
+// CreateTopUpBill creates a pending wallet top-up bill. It never starts a
+// payment-provider checkout: the bill detail page calls PayTopUpBill once the
+// user confirms payment.
+func CreateTopUpBill(c *gin.Context) {
+	if !requirePaymentCompliance(c) {
+		return
+	}
+
+	var req CreateTopUpBillRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
 		paymentError(c, common.NewMessage("Invalid parameters"))
 		return
 	}
-	if req.Amount < getMinTopup() {
-		paymentError(c, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": getMinTopup()}))
+
+	userId := c.GetInt("id")
+	var (
+		topUp *model.TopUp
+		err   error
+	)
+	switch req.PaymentMethod {
+	case model.PaymentMethodStripe:
+		topUp, err = createStripeTopUpBill(c, userId, &req)
+	case model.PaymentMethodCreem:
+		topUp, err = createCreemTopUpBill(c, userId, &req)
+	case model.PaymentMethodWaffo:
+		topUp, err = createWaffoTopUpBill(c, userId, &req)
+	case model.PaymentMethodWaffoPancake:
+		topUp, err = createWaffoPancakeTopUpBill(c, userId, &req)
+	default:
+		topUp, err = createEpayTopUpBill(c, userId, &req)
+	}
+	if err != nil {
+		paymentError(c, err)
 		return
 	}
-	id := c.GetInt("id")
-	if rejectInvalidTopUpQuota(c, id, req.Amount) {
-		return
+	logger.LogInfo(c.Request.Context(), common.LogText("Top-up bill created user_id=%d trade_no=%s provider=%s payment_method=%s amount=%d money=%.2f", topUp.UserId, topUp.TradeNo, topUp.PaymentProvider, topUp.PaymentMethod, topUp.Amount, topUp.Money))
+	common.ApiSuccess(c, gin.H{"trade_no": topUp.TradeNo})
+}
+
+// PayTopUpBill starts the payment-provider checkout of a pending wallet top-up
+// bill. Every checkout parameter comes from the stored order, so this never
+// creates a top-up order; the caller (the bill controller) renders the returned
+// instruction or error.
+func PayTopUpBill(c *gin.Context, topUp *model.TopUp) (*BillPaymentInstruction, error) {
+	if topUp == nil || topUp.Status != common.TopUpStatusPending {
+		return nil, model.ErrBillNotPayable
+	}
+	switch topUp.PaymentProvider {
+	case model.PaymentProviderEpay:
+		return payTopUpBillEpay(c, topUp)
+	case model.PaymentProviderStripe:
+		return payTopUpBillStripe(c, topUp)
+	case model.PaymentProviderCreem:
+		return payTopUpBillCreem(c, topUp)
+	case model.PaymentProviderWaffo:
+		return payTopUpBillWaffo(c, topUp)
+	case model.PaymentProviderWaffoPancake:
+		return payTopUpBillWaffoPancake(c, topUp)
+	default:
+		return nil, common.NewMessage("Unsupported payment method")
+	}
+}
+
+func createEpayTopUpBill(c *gin.Context, userId int, req *CreateTopUpBillRequest) (*model.TopUp, error) {
+	if req.Amount < getMinTopup() {
+		return nil, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": getMinTopup()})
+	}
+	if err := validateUserTopUpQuota(userId, req.Amount); err != nil {
+		return nil, err
 	}
 
-	group, err := model.GetUserGroup(id, true)
+	group, err := model.GetUserGroup(userId, true)
 	if err != nil {
-		paymentError(c, common.NewMessage("Failed to get the user group"))
-		return
+		return nil, common.NewMessage("Failed to get the user group")
 	}
 	payMoney := getPayMoney(req.Amount, group)
 	if payMoney < 0.01 {
-		paymentError(c, common.NewMessage("Payment amount is too low"))
-		return
+		return nil, common.NewMessage("Payment amount is too low")
 	}
 
 	if !operation_setting.ContainsPayMethod(req.PaymentMethod) {
-		paymentError(c, common.NewMessage("Payment method does not exist"))
-		return
+		return nil, common.NewMessage("Payment method does not exist")
 	}
 
-	callBackAddress := service.GetCallbackAddress()
-	returnUrl, _ := url.Parse(paymentReturnPath("/usage-logs"))
-	notifyUrl, _ := url.Parse(callBackAddress + "/api/user/epay/notify")
-	tradeNo := fmt.Sprintf("%s%d", common.GetRandomString(6), time.Now().Unix())
-	tradeNo = fmt.Sprintf("USR%dNO%s", id, tradeNo)
+	// Stored Amount is normalized for the token display type; the charge keeps
+	// the display amount (Money) so the settlement formula stays the same.
+	amount := req.Amount
+	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
+		dAmount := decimal.NewFromInt(amount)
+		dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
+		amount = dAmount.Div(dQuotaPerUnit).IntPart()
+	}
+	topUp := &model.TopUp{
+		UserId:          userId,
+		Amount:          amount,
+		Money:           payMoney,
+		TradeNo:         fmt.Sprintf("USR%dNO%s%d", userId, common.GetRandomString(6), time.Now().Unix()),
+		PaymentMethod:   req.PaymentMethod,
+		PaymentProvider: model.PaymentProviderEpay,
+		CreateTime:      common.GetTimestamp(),
+		Status:          common.TopUpStatusPending,
+	}
+	if err := topUp.Insert(); err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Epay failed to create top-up order user_id=%d trade_no=%s payment_method=%s amount=%d error=%q", userId, topUp.TradeNo, req.PaymentMethod, req.Amount, err.Error()))
+		return nil, common.NewMessage("Failed to create order")
+	}
+	return topUp, nil
+}
+
+func payTopUpBillEpay(c *gin.Context, topUp *model.TopUp) (*BillPaymentInstruction, error) {
 	client := GetEpayClient()
 	if client == nil {
-		paymentError(c, common.NewMessage("Payment information has not been configured by administrator"))
-		return
+		return nil, common.NewMessage("Payment information has not been configured by administrator")
+	}
+	notifyUrl, err := url.Parse(service.GetCallbackAddress() + "/api/user/epay/notify")
+	if err != nil {
+		return nil, common.NewMessage("Callback URL configuration error")
+	}
+	returnUrl, err := url.Parse(paymentReturnPath(billPagePath(topUp.TradeNo)))
+	if err != nil {
+		return nil, common.NewMessage("Callback URL configuration error")
 	}
 	uri, params, err := client.Purchase(&epay.PurchaseArgs{
-		Type:           req.PaymentMethod,
-		ServiceTradeNo: tradeNo,
-		Name:           fmt.Sprintf("TUC%d", req.Amount),
-		Money:          strconv.FormatFloat(payMoney, 'f', 2, 64),
+		Type:           topUp.PaymentMethod,
+		ServiceTradeNo: topUp.TradeNo,
+		Name:           fmt.Sprintf("TUC%d", topUp.Amount),
+		Money:          strconv.FormatFloat(topUp.Money, 'f', 2, 64),
 		Device:         epay.PC,
 		NotifyUrl:      notifyUrl,
 		ReturnUrl:      returnUrl,
 	})
 	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Epay failed to start payment user_id=%d trade_no=%s payment_method=%s amount=%d error=%q", id, tradeNo, req.PaymentMethod, req.Amount, err.Error()))
-		paymentError(c, common.NewMessage("Failed to start payment"))
-		return
+		logger.LogError(c.Request.Context(), common.LogText("Epay failed to start payment user_id=%d trade_no=%s payment_method=%s amount=%d error=%q", topUp.UserId, topUp.TradeNo, topUp.PaymentMethod, topUp.Amount, err.Error()))
+		return nil, common.NewMessage("Failed to start payment")
 	}
-	amount := req.Amount
-	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
-		dAmount := decimal.NewFromInt(int64(amount))
-		dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
-		amount = dAmount.Div(dQuotaPerUnit).IntPart()
-	}
-	topUp := &model.TopUp{
-		UserId:          id,
-		Amount:          amount,
-		Money:           payMoney,
-		TradeNo:         tradeNo,
-		PaymentMethod:   req.PaymentMethod,
-		PaymentProvider: model.PaymentProviderEpay,
-		CreateTime:      time.Now().Unix(),
-		Status:          common.TopUpStatusPending,
-	}
-	err = topUp.Insert()
-	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Epay failed to create top-up order user_id=%d trade_no=%s payment_method=%s amount=%d error=%q", id, tradeNo, req.PaymentMethod, req.Amount, err.Error()))
-		paymentError(c, common.NewMessage("Failed to create order"))
-		return
-	}
-	logger.LogInfo(c.Request.Context(), common.LogText("Epay top-up order created user_id=%d trade_no=%s payment_method=%s amount=%d money=%.2f uri=%q params=%q", id, tradeNo, req.PaymentMethod, req.Amount, payMoney, uri, common.GetJsonString(params)))
-	c.JSON(http.StatusOK, gin.H{"message": "success", "data": params, "url": uri})
+	return &BillPaymentInstruction{
+		Kind:   BillInstructionForm,
+		Action: uri,
+		Fields: params,
+		NewTab: true,
+	}, nil
 }
 
 // tradeNo lock

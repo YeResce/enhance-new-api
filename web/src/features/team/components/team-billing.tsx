@@ -16,12 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import {
   Table,
   TableBody,
@@ -31,18 +33,29 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { TitledCard } from '@/components/ui/titled-card'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { handleServerError } from '@/lib/handle-server-error'
 import { formatCurrencyFromUSD } from '@/lib/currency'
 import { formatQuota } from '@/lib/format'
-import {
-  getTeamSubscription,
-  listTeamPacks,
-  renewTeamSubscription,
-  purchaseTeamPack,
-} from '../api'
+import { handleServerError } from '@/lib/handle-server-error'
+
+import { createTeamOrder, getTeamSubscription, listTeamPacks } from '../api'
 import type { TeamOrder, TeamPack, TeamSelfData } from '../types'
+
+// Order kinds/statuses are stored as English identifiers; these maps point at
+// the translation keys shown in the table.
+const TEAM_ORDER_KIND_LABELS: Record<string, string> = {
+  seat: 'Team seats',
+  renewal: 'Team renewal',
+  addon: 'Add-on pack',
+  refund: 'Refund',
+}
+
+const TEAM_ORDER_STATUS_LABELS: Record<string, string> = {
+  pending: 'Pending',
+  success: 'Success',
+  expired: 'Expired',
+  cancelled: 'Cancelled',
+  refunded: 'Refunded',
+}
 
 interface Props {
   self: TeamSelfData
@@ -53,11 +66,13 @@ interface Props {
 // list (§10.2 账单). First phase pays from wallet balance only.
 export function TeamBilling(props: Props) {
   const { t } = useTranslation()
+  const navigate = useNavigate()
   const [orders, setOrders] = useState<TeamOrder[]>([])
   const [subscription, setSubscription] = useState(props.self.subscription)
   const [packs, setPacks] = useState<TeamPack[]>([])
   const [packSeatId, setPackSeatId] = useState<number | null>(null)
   const [renewing, setRenewing] = useState(false)
+  const [buyingPackId, setBuyingPackId] = useState<number | null>(null)
 
   const canManageBilling =
     props.self.member?.role === 'owner' ||
@@ -83,13 +98,17 @@ export function TeamBilling(props: Props) {
     void load()
   }, [load])
 
+  const openBill = async (tradeNo: string) => {
+    await navigate({ to: '/bills/$billId', params: { billId: tradeNo } })
+  }
+
+  // Purchases create a pending bill; payment happens on the bill detail page.
   const handleRenew = async () => {
     setRenewing(true)
     try {
-      const res = await renewTeamSubscription()
-      if (res.success) {
-        toast.success(t('Team subscription renewed'))
-        await Promise.all([load(), props.onRefresh()])
+      const res = await createTeamOrder({ kind: 'renewal' })
+      if (res.success && res.data?.trade_no) {
+        await openBill(res.data.trade_no)
       } else {
         handleServerError(res, t('Renewal failed'))
       }
@@ -101,20 +120,22 @@ export function TeamBilling(props: Props) {
   }
 
   const handleBuyPack = async (pack: TeamPack) => {
+    setBuyingPackId(pack.id)
     try {
-      const res = await purchaseTeamPack({
+      const res = await createTeamOrder({
+        kind: 'addon',
         pack_id: pack.id,
         seat_id: packSeatId ?? undefined,
       })
-      if (res.success) {
-        toast.success(t('Add-on pack purchased'))
-        setPackSeatId(null)
-        await load()
+      if (res.success && res.data?.trade_no) {
+        await openBill(res.data.trade_no)
       } else {
         handleServerError(res, t('Purchase failed'))
       }
     } catch (error) {
       handleServerError(error, t('Purchase failed'))
+    } finally {
+      setBuyingPackId(null)
     }
   }
 
@@ -131,7 +152,9 @@ export function TeamBilling(props: Props) {
             {t('Status')}:{' '}
             <StatusBadge
               label={t((subscription?.status || 'NONE').toUpperCase())}
-              variant={subscription?.status === 'active' ? 'success' : 'neutral'}
+              variant={
+                subscription?.status === 'active' ? 'success' : 'neutral'
+              }
               copyable={false}
             />
           </span>
@@ -147,7 +170,11 @@ export function TeamBilling(props: Props) {
         </div>
         {canManageBilling && subscription?.status === 'active' && (
           <div>
-            <Button size='sm' disabled={renewing} onClick={() => void handleRenew()}>
+            <Button
+              size='sm'
+              disabled={renewing}
+              onClick={() => void handleRenew()}
+            >
               {renewing ? t('Processing') : t('Renew')}
             </Button>
           </div>
@@ -157,9 +184,7 @@ export function TeamBilling(props: Props) {
       {packs.length > 0 && (
         <TitledCard
           title={t('Add-on Packs')}
-          description={t(
-            'Add-on quota never expires and cannot be refunded'
-          )}
+          description={t('Add-on quota never expires and cannot be refunded')}
           icon={<span />}
           disableHoverEffect
           contentClassName='space-y-3'
@@ -175,10 +200,10 @@ export function TeamBilling(props: Props) {
                 <Button
                   size='sm'
                   className='mt-2 w-full'
-                  disabled={!canManageBilling}
+                  disabled={!canManageBilling || buyingPackId !== null}
                   onClick={() => void handleBuyPack(pack)}
                 >
-                  {t('Buy')}
+                  {buyingPackId === pack.id ? t('Processing') : t('Buy')}
                 </Button>
               </div>
             ))}
@@ -190,9 +215,7 @@ export function TeamBilling(props: Props) {
                 id='pack-seat'
                 type='number'
                 value={packSeatId ?? ''}
-                onChange={(e) =>
-                  setPackSeatId(Number(e.target.value) || null)
-                }
+                onChange={(e) => setPackSeatId(Number(e.target.value) || null)}
                 placeholder={t('Independent mode: a seat ID is required')}
               />
             </div>
@@ -223,12 +246,18 @@ export function TeamBilling(props: Props) {
                   <TableCell className='font-mono text-xs'>
                     {order.trade_no}
                   </TableCell>
-                  <TableCell>{t(order.kind.toUpperCase())}</TableCell>
+                  <TableCell>
+                    {t(TEAM_ORDER_KIND_LABELS[order.kind] ?? order.kind)}
+                  </TableCell>
                   <TableCell>{formatCurrencyFromUSD(order.money)}</TableCell>
                   <TableCell>
                     <StatusBadge
-                      label={t(order.status.toUpperCase())}
-                      variant={order.status === 'success' ? 'success' : 'neutral'}
+                      label={t(
+                        TEAM_ORDER_STATUS_LABELS[order.status] ?? order.status
+                      )}
+                      variant={
+                        order.status === 'success' ? 'success' : 'neutral'
+                      }
                       copyable={false}
                     />
                   </TableCell>

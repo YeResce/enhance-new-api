@@ -26,18 +26,12 @@ import (
 
 var stripeAdaptor = &StripeAdaptor{}
 
-// StripePayRequest represents a payment request for Stripe checkout.
+// StripePayRequest is the Stripe amount-preview request.
 type StripePayRequest struct {
 	// Amount is the quantity of units to purchase.
 	Amount int64 `json:"amount"`
 	// PaymentMethod specifies the payment method (e.g., "stripe").
 	PaymentMethod string `json:"payment_method"`
-	// SuccessURL is the optional custom URL to redirect after successful payment.
-	// If empty, defaults to the server's console log page.
-	SuccessURL string `json:"success_url,omitempty"`
-	// CancelURL is the optional custom URL to redirect when payment is canceled.
-	// If empty, defaults to the server's console topup page.
-	CancelURL string `json:"cancel_url,omitempty"`
 }
 
 type StripeAdaptor struct {
@@ -69,76 +63,61 @@ func (*StripeAdaptor) RequestAmount(c *gin.Context, req *StripePayRequest) {
 	c.JSON(http.StatusOK, gin.H{"message": "success", "data": strconv.FormatFloat(payMoney, 'f', 2, 64)})
 }
 
-func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
-	if req.PaymentMethod != model.PaymentMethodStripe {
-		paymentError(c, common.NewMessage("Unsupported payment channel"))
-		return
-	}
+func createStripeTopUpBill(c *gin.Context, userId int, req *CreateTopUpBillRequest) (*model.TopUp, error) {
 	if req.Amount < getStripeMinTopup() {
-		common.ApiErrorStatus(c, http.StatusOK, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": getStripeMinTopup()}), gin.H{"data": 10})
-		return
+		return nil, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": getStripeMinTopup()})
 	}
 	if req.Amount > 10000 {
-		common.ApiErrorStatus(c, http.StatusOK, common.NewMessage("Top-up amount cannot exceed {{max}}", map[string]any{"max": 10000}), gin.H{"data": 10})
-		return
+		return nil, common.NewMessage("Top-up amount cannot exceed {{max}}", map[string]any{"max": 10000})
 	}
 
-	if req.SuccessURL != "" && common.ValidateRedirectURL(req.SuccessURL) != nil {
-		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Payment success redirect URL is not in the trusted domain list"), gin.H{"data": ""})
-		return
-	}
-
-	if req.CancelURL != "" && common.ValidateRedirectURL(req.CancelURL) != nil {
-		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Payment cancel redirect URL is not in the trusted domain list"), gin.H{"data": ""})
-		return
-	}
-
-	id := c.GetInt("id")
-	user, err := model.GetUserById(id, false)
+	user, err := model.GetUserById(userId, false)
 	if err != nil || user == nil {
-		paymentError(c, common.NewMessage("User does not exist"))
-		return
+		return nil, common.NewMessage("User does not exist")
 	}
 	chargedMoney := GetChargedAmount(float64(req.Amount), *user)
-	if rejectInvalidCreditedQuota(c, id,
+	if err := validateUserCreditedQuota(userId,
 		decimal.NewFromFloat(chargedMoney).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
-	) {
-		return
+	); err != nil {
+		return nil, err
 	}
 
 	reference := fmt.Sprintf("new-api-ref-%d-%d-%s", user.Id, time.Now().UnixMilli(), randstr.String(4))
-	referenceId := "ref_" + common.Sha1([]byte(reference))
-
-	payLink, err := genStripeLink(referenceId, user.StripeCustomer, user.Email, req.Amount, req.SuccessURL, req.CancelURL)
-	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Stripe failed to create Checkout Session user_id=%d trade_no=%s amount=%d error=%q", id, referenceId, req.Amount, err.Error()))
-		paymentError(c, common.NewMessage("Failed to start payment"))
-		return
-	}
-
 	topUp := &model.TopUp{
-		UserId:          id,
+		UserId:          userId,
 		Amount:          req.Amount,
 		Money:           chargedMoney,
-		TradeNo:         referenceId,
+		TradeNo:         "ref_" + common.Sha1([]byte(reference)),
 		PaymentMethod:   model.PaymentMethodStripe,
 		PaymentProvider: model.PaymentProviderStripe,
-		CreateTime:      time.Now().Unix(),
+		CreateTime:      common.GetTimestamp(),
 		Status:          common.TopUpStatusPending,
 	}
-	err = topUp.Insert()
-	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Stripe failed to create top-up order user_id=%d trade_no=%s amount=%d error=%q", id, referenceId, req.Amount, err.Error()))
-		paymentError(c, common.NewMessage("Failed to create order"))
-		return
+	if err := topUp.Insert(); err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Stripe failed to create top-up order user_id=%d trade_no=%s amount=%d error=%q", userId, topUp.TradeNo, req.Amount, err.Error()))
+		return nil, common.NewMessage("Failed to create order")
 	}
-	logger.LogInfo(c.Request.Context(), common.LogText("Stripe top-up order created user_id=%d trade_no=%s amount=%d money=%.2f", id, referenceId, req.Amount, chargedMoney))
-	c.JSON(http.StatusOK, gin.H{
-		"message": "success",
-		"data": gin.H{
-			"pay_link": payLink,
-		},
-	})
+	return topUp, nil
+}
+
+// payTopUpBillStripe creates the Checkout session for a pending Stripe top-up
+// bill that was created earlier without a checkout.
+func payTopUpBillStripe(c *gin.Context, topUp *model.TopUp) (*BillPaymentInstruction, error) {
+	user, err := model.GetUserById(topUp.UserId, false)
+	if err != nil || user == nil {
+		return nil, common.NewMessage("User does not exist")
+	}
+	returnPath := paymentReturnPath(billPagePath(topUp.TradeNo))
+	payLink, err := genStripeLink(topUp.TradeNo, user.StripeCustomer, user.Email, topUp.Amount, returnPath, returnPath)
+	if err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Stripe failed to create Checkout Session user_id=%d trade_no=%s amount=%d error=%q", topUp.UserId, topUp.TradeNo, topUp.Amount, err.Error()))
+		return nil, common.NewMessage("Failed to start payment")
+	}
+	return &BillPaymentInstruction{
+		Kind:   BillInstructionRedirect,
+		URL:    payLink,
+		NewTab: true,
+	}, nil
 }
 
 func RequestStripeAmount(c *gin.Context) {
@@ -149,16 +128,6 @@ func RequestStripeAmount(c *gin.Context) {
 		return
 	}
 	stripeAdaptor.RequestAmount(c, &req)
-}
-
-func RequestStripePay(c *gin.Context) {
-	var req StripePayRequest
-	err := c.ShouldBindJSON(&req)
-	if err != nil {
-		paymentError(c, common.NewMessage("Invalid parameters"))
-		return
-	}
-	stripeAdaptor.RequestPay(c, &req)
 }
 
 func StripeWebhook(c *gin.Context) {

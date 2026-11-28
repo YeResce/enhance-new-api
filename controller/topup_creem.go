@@ -24,8 +24,6 @@ import (
 
 const CreemSignatureHeader = "creem-signature"
 
-var creemAdaptor = &CreemAdaptor{}
-
 // 生成HMAC-SHA256签名
 func generateCreemSignature(payload string, secret string) string {
 	h := hmac.New(sha256.New, []byte(secret))
@@ -48,11 +46,6 @@ func verifyCreemSignature(payload string, signature string, secret string) bool 
 	return hmac.Equal([]byte(signature), []byte(expectedSignature))
 }
 
-type CreemPayRequest struct {
-	ProductId     string `json:"product_id"`
-	PaymentMethod string `json:"payment_method"`
-}
-
 type CreemProduct struct {
 	ProductId string  `json:"productId"`
 	Name      string  `json:"name"`
@@ -61,117 +54,106 @@ type CreemProduct struct {
 	Quota     int64   `json:"quota"`
 }
 
-type CreemAdaptor struct {
+// creemTopUpProviderPayload is stored in TopUp.ProviderPayload when the bill is
+// created, so the checkout can be started from the bill detail page later.
+type creemTopUpProviderPayload struct {
+	CreemProductId string `json:"creem_product_id"`
 }
 
-func (*CreemAdaptor) RequestPay(c *gin.Context, req *CreemPayRequest) {
-	if req.PaymentMethod != model.PaymentMethodCreem {
-		paymentError(c, common.NewMessage("Unsupported payment channel"))
-		return
-	}
-
+func createCreemTopUpBill(c *gin.Context, userId int, req *CreateTopUpBillRequest) (*model.TopUp, error) {
 	if req.ProductId == "" {
-		paymentError(c, common.NewMessage("Please select a product"))
-		return
+		return nil, common.NewMessage("Please select a product")
 	}
 
-	// 解析产品列表
 	var products []CreemProduct
-	err := json.Unmarshal([]byte(setting.CreemProducts), &products)
-	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Creem failed to parse product config user_id=%d error=%q", c.GetInt("id"), err.Error()))
-		paymentError(c, common.NewMessage("Product configuration error"))
-		return
+	if err := common.UnmarshalJsonStr(setting.CreemProducts, &products); err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Creem failed to parse product config user_id=%d error=%q", userId, err.Error()))
+		return nil, common.NewMessage("Product configuration error")
 	}
 
-	// 查找对应的产品
 	var selectedProduct *CreemProduct
-	for _, product := range products {
-		if product.ProductId == req.ProductId {
-			selectedProduct = &product
+	for i := range products {
+		if products[i].ProductId == req.ProductId {
+			selectedProduct = &products[i]
 			break
 		}
 	}
-
 	if selectedProduct == nil {
-		paymentError(c, common.NewMessage("Product does not exist"))
-		return
+		return nil, common.NewMessage("Product does not exist")
 	}
 
-	id := c.GetInt("id")
-	if rejectInvalidCreditedQuota(c, id, decimal.NewFromInt(selectedProduct.Quota)) {
-		return
+	if err := validateUserCreditedQuota(userId, decimal.NewFromInt(selectedProduct.Quota)); err != nil {
+		return nil, err
 	}
 
-	user, err := model.GetUserById(id, false)
-	if err != nil || user == nil {
-		paymentError(c, common.NewMessage("User does not exist"))
-		return
+	payload, err := common.Marshal(creemTopUpProviderPayload{CreemProductId: selectedProduct.ProductId})
+	if err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Creem failed to encode top-up provider payload user_id=%d product_id=%s error=%q", userId, selectedProduct.ProductId, err.Error()))
+		return nil, common.NewMessage("Failed to create order")
 	}
 
-	// 生成唯一的订单引用ID
-	reference := fmt.Sprintf("creem-api-ref-%d-%d-%s", user.Id, time.Now().UnixMilli(), randstr.String(4))
-	referenceId := "ref_" + common.Sha1([]byte(reference))
-
-	// 先创建订单记录，使用产品配置的金额和充值额度
+	// 生成唯一的订单引用ID；支付金额与充值额度取创建时的产品快照。
+	reference := fmt.Sprintf("creem-api-ref-%d-%d-%s", userId, time.Now().UnixMilli(), randstr.String(4))
 	topUp := &model.TopUp{
-		UserId:          id,
-		Amount:          selectedProduct.Quota, // 充值额度
-		Money:           selectedProduct.Price, // 支付金额
-		TradeNo:         referenceId,
+		UserId:          userId,
+		Amount:          selectedProduct.Quota,
+		Money:           selectedProduct.Price,
+		TradeNo:         "ref_" + common.Sha1([]byte(reference)),
 		PaymentMethod:   model.PaymentMethodCreem,
 		PaymentProvider: model.PaymentProviderCreem,
-		CreateTime:      time.Now().Unix(),
+		CreateTime:      common.GetTimestamp(),
 		Status:          common.TopUpStatusPending,
+		ProviderPayload: string(payload),
 	}
-	err = topUp.Insert()
-	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Creem failed to create top-up order user_id=%d trade_no=%s product_id=%s error=%q", id, referenceId, selectedProduct.ProductId, err.Error()))
-		paymentError(c, common.NewMessage("Failed to create order"))
-		return
+	if err := topUp.Insert(); err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Creem failed to create top-up order user_id=%d trade_no=%s product_id=%s error=%q", userId, topUp.TradeNo, selectedProduct.ProductId, err.Error()))
+		return nil, common.NewMessage("Failed to create order")
 	}
-
-	// 创建支付链接，传入用户邮箱
-	checkoutUrl, err := genCreemLink(c.Request.Context(), referenceId, selectedProduct, user.Email, user.Username)
-	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Creem failed to create payment link user_id=%d trade_no=%s product_id=%s error=%q", id, referenceId, selectedProduct.ProductId, err.Error()))
-		paymentError(c, common.NewMessage("Failed to start payment"))
-		return
-	}
-
-	logger.LogInfo(c.Request.Context(), common.LogText("Creem top-up order created user_id=%d trade_no=%s product_id=%s product_name=%q quota=%d money=%.2f", id, referenceId, selectedProduct.ProductId, selectedProduct.Name, selectedProduct.Quota, selectedProduct.Price))
-
-	c.JSON(http.StatusOK, gin.H{
-		"message": "success",
-		"data": gin.H{
-			"checkout_url": checkoutUrl,
-			"order_id":     referenceId,
-		},
-	})
+	return topUp, nil
 }
 
-func RequestCreemPay(c *gin.Context) {
-	var req CreemPayRequest
-
-	// 读取body内容用于打印，同时保留原始数据供后续使用
-	bodyBytes, err := io.ReadAll(c.Request.Body)
-	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Creem failed to read payment request error=%q", err.Error()))
-		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "read query error"})
-		return
+// payTopUpBillCreem creates the Creem checkout for a pending top-up bill using
+// the product snapshot stored when the bill was created.
+func payTopUpBillCreem(c *gin.Context, topUp *model.TopUp) (*BillPaymentInstruction, error) {
+	var payload creemTopUpProviderPayload
+	if err := common.UnmarshalJsonStr(topUp.ProviderPayload, &payload); err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Creem failed to parse stored top-up provider payload trade_no=%s error=%q", topUp.TradeNo, err.Error()))
+		return nil, common.NewMessage("Product configuration error")
+	}
+	if payload.CreemProductId == "" {
+		return nil, common.NewMessage("Product does not exist")
 	}
 
-	logger.LogInfo(c.Request.Context(), common.LogText("Creem payment request received user_id=%d body=%q", c.GetInt("id"), string(bodyBytes)))
-
-	// 重新设置body供后续的ShouldBindJSON使用
-	c.Request.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-
-	err = c.ShouldBindJSON(&req)
-	if err != nil {
-		paymentError(c, common.NewMessage("Invalid parameters"))
-		return
+	var products []CreemProduct
+	if err := common.UnmarshalJsonStr(setting.CreemProducts, &products); err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Creem failed to parse product config user_id=%d error=%q", topUp.UserId, err.Error()))
+		return nil, common.NewMessage("Product configuration error")
 	}
-	creemAdaptor.RequestPay(c, &req)
+	var selectedProduct *CreemProduct
+	for i := range products {
+		if products[i].ProductId == payload.CreemProductId {
+			selectedProduct = &products[i]
+			break
+		}
+	}
+	if selectedProduct == nil {
+		return nil, common.NewMessage("Product does not exist")
+	}
+
+	user, err := model.GetUserById(topUp.UserId, false)
+	if err != nil || user == nil {
+		return nil, common.NewMessage("User does not exist")
+	}
+	checkoutUrl, err := genCreemLink(c.Request.Context(), topUp.TradeNo, selectedProduct, user.Email, user.Username)
+	if err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Creem failed to create payment link user_id=%d trade_no=%s product_id=%s error=%q", topUp.UserId, topUp.TradeNo, selectedProduct.ProductId, err.Error()))
+		return nil, common.NewMessage("Failed to start payment")
+	}
+	return &BillPaymentInstruction{
+		Kind:   BillInstructionRedirect,
+		URL:    checkoutUrl,
+		NewTab: true,
+	}, nil
 }
 
 // 新的Creem Webhook结构体，匹配实际的webhook数据格式

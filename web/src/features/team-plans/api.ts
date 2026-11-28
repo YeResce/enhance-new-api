@@ -21,7 +21,6 @@ import { api } from '@/lib/api'
 import type {
   ApiResponse,
   CreateTeamRequest,
-  PurchaseTeamSeatsRequest,
   TeamPlanRecord,
   TeamSelfData,
 } from './types'
@@ -43,13 +42,5 @@ export async function createTeam(
   data: CreateTeamRequest
 ): Promise<ApiResponse<{ id: number; name: string; status: string }>> {
   const res = await api.post('/api/team/', data)
-  return res.data
-}
-
-// POST /api/team/seats/purchase — balance purchase of seats (§9.2)
-export async function purchaseTeamSeats(
-  data: PurchaseTeamSeatsRequest
-): Promise<ApiResponse<{ money: number }>> {
-  const res = await api.post('/api/team/seats/purchase', data)
   return res.data
 }

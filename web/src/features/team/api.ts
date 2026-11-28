@@ -41,7 +41,9 @@ export async function getTeamSelf(): Promise<ApiResponse<TeamSelfData | null>> {
   return res.data
 }
 
-export async function listTeamMembers(): Promise<ApiResponse<TeamSelfMember[]>> {
+export async function listTeamMembers(): Promise<
+  ApiResponse<TeamSelfMember[]>
+> {
   const res = await api.get('/api/team/members')
   return res.data
 }
@@ -175,18 +177,25 @@ export async function getTeamSubscription(): Promise<
   return res.data
 }
 
-export async function renewTeamSubscription(): Promise<
-  ApiResponse<{ money: number }>
-> {
-  const res = await api.post('/api/team/subscription/renew')
-  return res.data
+export type CreateTeamOrderKind = 'seat' | 'renewal' | 'addon'
+
+export interface CreateTeamOrderRequest {
+  kind: CreateTeamOrderKind
+  team_id?: number
+  plan_id?: number
+  seats?: number
+  pack_id?: number
+  seat_id?: number
 }
 
-export async function purchaseTeamSeats(data: {
-  plan_id: number
-  seats: number
-}): Promise<ApiResponse<{ money: number }>> {
-  const res = await api.post('/api/team/seats/purchase', data)
+/**
+ * Create a pending team purchase bill. Payment (wallet balance) happens on the
+ * bill detail page; no seats or quota are granted here.
+ */
+export async function createTeamOrder(
+  data: CreateTeamOrderRequest
+): Promise<ApiResponse<{ trade_no: string; money: number }>> {
+  const res = await api.post('/api/team/orders', data)
   return res.data
 }
 
@@ -194,14 +203,6 @@ export async function listTeamPacks(): Promise<
   ApiResponse<{ packs: TeamPack[]; shared_pool: boolean }>
 > {
   const res = await api.get('/api/team/packs')
-  return res.data
-}
-
-export async function purchaseTeamPack(data: {
-  pack_id: number
-  seat_id?: number
-}): Promise<ApiResponse> {
-  const res = await api.post('/api/team/packs/purchase', data)
   return res.data
 }
 

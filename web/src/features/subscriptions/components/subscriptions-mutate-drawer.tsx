@@ -62,8 +62,15 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
+import { ServiceDisplayEditor } from '@/features/service-catalog/components/service-display-editor'
 import { getPaymentErrorTranslation } from '@/features/wallet/lib/payment'
-import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
+import { toIntlLocale } from '@/i18n/languages'
+import {
+  formatBillingCurrencyFromUSD,
+  getCurrencyDisplay,
+  getCurrencyLabel,
+} from '@/lib/currency'
+import { formatQuota, parseQuotaFromDollars } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import {
@@ -75,10 +82,12 @@ import {
 } from '../api'
 import { getDurationUnitOptions, getResetPeriodOptions } from '../constants'
 import {
+  formatDuration,
+  formatResetPeriod,
+  formValuesToPlanPayload,
   getPlanFormSchema,
   PLAN_FORM_DEFAULTS,
   planToFormValues,
-  formValuesToPlanPayload,
   type PlanFormValues,
 } from '../lib'
 import type { PlanRecord } from '../types'
@@ -95,7 +104,7 @@ export function SubscriptionsMutateDrawer({
   onOpenChange,
   currentRow,
 }: Props) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const isEdit = !!currentRow?.plan?.id
   const { triggerRefresh } = useSubscriptions()
   const { meta: currencyMeta } = getCurrencyDisplay()
@@ -152,6 +161,47 @@ export function SubscriptionsMutateDrawer({
 
   const durationUnit = form.watch('duration_unit')
   const resetPeriod = form.watch('quota_reset_period')
+  const previewPlan = {
+    duration_unit: durationUnit,
+    duration_value: Number(form.watch('duration_value') || 1),
+    custom_seconds: Number(form.watch('custom_seconds') || 0),
+    quota_reset_period: resetPeriod,
+    quota_reset_custom_seconds: Number(
+      form.watch('quota_reset_custom_seconds') || 0
+    ),
+  }
+  const previewQuota = parseQuotaFromDollars(
+    Number(form.watch('total_amount') || 0)
+  )
+  const previewDuration = formatDuration(previewPlan, t)
+  const previewReset = formatResetPeriod(previewPlan, t)
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const displaySample = {
+    title: form.watch('title') || t('Plan Title'),
+    subtitle: form.watch('subtitle') || '',
+    price: formatBillingCurrencyFromUSD(
+      Number(form.watch('price_amount') || 0),
+      { locale }
+    ),
+    terms: `${previewDuration} · ${previewReset}`,
+    fields: [
+      {
+        key: 'quota',
+        label: t('Plan quota'),
+        value: previewQuota > 0 ? formatQuota(previewQuota) : t('Unlimited'),
+      },
+      {
+        key: 'duration',
+        label: t('Validity period'),
+        value: previewDuration,
+      },
+      {
+        key: 'reset_period',
+        label: t('Quota reset period'),
+        value: previewReset,
+      },
+    ],
+  }
   // Gate "+ Create on Pancake" on the same checks the mint handler runs.
   const watchedTitle = form.watch('title')
   const watchedPrice = form.watch('price_amount')
@@ -569,6 +619,27 @@ export function SubscriptionsMutateDrawer({
                   )}
                 />
               </div>
+            </SideDrawerSection>
+
+            <SideDrawerSection>
+              <h3 className='text-sm font-medium'>{t('Service display')}</h3>
+              <FormField
+                control={form.control}
+                name='display_config'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormControl>
+                      <ServiceDisplayEditor
+                        kind='personal'
+                        value={field.value}
+                        onChange={field.onChange}
+                        sample={displaySample}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
             </SideDrawerSection>
 
             {/* Duration Settings */}

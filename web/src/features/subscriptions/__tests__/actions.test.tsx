@@ -54,7 +54,7 @@ vi.mock('../components/subscriptions-table', () => ({
 }))
 
 describe('subscription management primary actions', () => {
-  it('places subscription service creation in the page actions and opens its dialog', async () => {
+  it('places subscription service creation in the page actions and opens its drawer', async () => {
     const user = userEvent.setup()
     render(<Subscriptions />)
 
@@ -75,12 +75,14 @@ describe('subscription management primary actions', () => {
     ).toHaveLength(1)
 
     await user.click(createButton)
-    expect(
-      await screen.findByRole('dialog', { name: 'Create Subscription Service' })
-    ).toBeVisible()
+    const drawer = await screen.findByRole('dialog', {
+      name: 'Create Subscription Service',
+    })
+    expect(drawer).toBeVisible()
+    expect(drawer).toHaveAttribute('data-side', 'right')
   })
 
-  it('places add-on pack creation in the page actions and opens its dialog', async () => {
+  it('places add-on pack creation in the page actions and opens its drawer', async () => {
     const user = userEvent.setup()
     render(<Subscriptions />)
 
@@ -101,8 +103,8 @@ describe('subscription management primary actions', () => {
     )
 
     await user.click(createButton)
-    expect(
-      await screen.findByRole('dialog', { name: 'Create Pack' })
-    ).toBeVisible()
+    const drawer = await screen.findByRole('dialog', { name: 'Create Pack' })
+    expect(drawer).toBeVisible()
+    expect(drawer).toHaveAttribute('data-side', 'right')
   })
 })

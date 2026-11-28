@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useNavigate } from '@tanstack/react-router'
 import { Users } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -26,12 +27,13 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { createTeamOrder } from '@/features/team/api'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { DEFAULT_CURRENCY_CONFIG } from '@/stores/system-config-store'
 
-import { createTeam, getTeamSelf, purchaseTeamSeats } from '../api'
+import { createTeam, getTeamSelf } from '../api'
 import type { TeamPlanRecord, TeamSelfData } from '../types'
 
 interface Props {
@@ -39,14 +41,15 @@ interface Props {
   onOpenChange: (open: boolean) => void
   plan: TeamPlanRecord | null
   userQuota?: number
-  onPurchaseSuccess?: () => void | Promise<void>
 }
 
-// TeamPlanPurchaseDialog buys seats with wallet balance (first phase, §10.2).
-// A caller without a team creates one inline; members without billing rights
-// see a permission notice instead of the purchase form.
+// TeamPlanPurchaseDialog creates a pending seat-purchase bill (first phase,
+// §10.2). A caller without a team creates one inline; members without billing
+// rights see a permission notice instead of the purchase form. The wallet is
+// only charged after confirming payment on the bill detail page.
 export function TeamPlanPurchaseDialog(props: Props) {
   const { t } = useTranslation()
+  const navigate = useNavigate()
   const { currency } = useSystemConfig()
 
   const [teamSelf, setTeamSelf] = useState<TeamSelfData | null>(null)
@@ -116,14 +119,19 @@ export function TeamPlanPurchaseDialog(props: Props) {
           return
         }
       }
-      const res = await purchaseTeamSeats({
+      // Create the pending bill first; the wallet is charged only after the
+      // user confirms payment on the bill detail page.
+      const res = await createTeamOrder({
+        kind: 'seat',
         plan_id: plan.id,
         seats,
       })
-      if (res.success) {
-        toast.success(t('Team seats purchased successfully'))
-        void props.onPurchaseSuccess?.()
+      if (res.success && res.data?.trade_no) {
         props.onOpenChange(false)
+        await navigate({
+          to: '/bills/$billId',
+          params: { billId: res.data.trade_no },
+        })
       } else {
         handleServerError(res, t('Purchase failed'))
       }
@@ -192,7 +200,10 @@ export function TeamPlanPurchaseDialog(props: Props) {
             value={seats}
             disabled={!needsTeamCreation && !canManageBilling}
             onChange={(e) => {
-              const next = Math.max(plan.min_seats || 1, Number(e.target.value) || 1)
+              const next = Math.max(
+                plan.min_seats || 1,
+                Number(e.target.value) || 1
+              )
               setSeats(Math.min(next, maxSeats))
             }}
           />
@@ -212,23 +223,18 @@ export function TeamPlanPurchaseDialog(props: Props) {
 
         {insufficientBalance && (
           <Alert>
-            <AlertDescription>
-              {t('Insufficient balance')}
-            </AlertDescription>
+            <AlertDescription>{t('Insufficient balance')}</AlertDescription>
           </Alert>
         )}
 
         <Button
           className='w-full'
           disabled={
-            paying ||
-            selfLoading ||
-            insufficientBalance ||
-            (!needsTeamCreation && !canManageBilling)
+            paying || selfLoading || (!needsTeamCreation && !canManageBilling)
           }
           onClick={() => void handlePay()}
         >
-          {paying ? t('Processing') : t('Pay with Balance')}
+          {paying ? t('Processing') : t('Continue to Payment')}
         </Button>
       </div>
     </Dialog>

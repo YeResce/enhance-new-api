@@ -23,6 +23,10 @@ type TopUp struct {
 	CreateTime      int64   `json:"create_time"`
 	CompleteTime    int64   `json:"complete_time"`
 	Status          string  `json:"status"`
+	// ProviderPayload stores the checkout parameters chosen when the top-up
+	// bill was created (Creem product id, Waffo payment method), so the
+	// checkout is only started after the user confirms payment on the bill.
+	ProviderPayload string `json:"provider_payload" gorm:"type:text"`
 }
 
 const (
@@ -31,6 +35,9 @@ const (
 	PaymentMethodWaffo        = "waffo"
 	PaymentMethodWaffoPancake = "waffo_pancake"
 	PaymentMethodBalance      = "balance"
+	// Redemption-code credits have no payment provider; the method/provider
+	// pair only labels the resulting bill.
+	PaymentMethodRedemption = "redemption"
 )
 
 const (
@@ -40,6 +47,7 @@ const (
 	PaymentProviderWaffo        = "waffo"
 	PaymentProviderWaffoPancake = "waffo_pancake"
 	PaymentProviderBalance      = "balance"
+	PaymentProviderRedemption   = "redemption"
 )
 
 var (
@@ -450,6 +458,14 @@ func SearchAllTopUps(keyword string, pageInfo *common.PageInfo) (topups []*TopUp
 func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 	if tradeNo == "" {
 		return common.NewMessage("Order number not provided")
+	}
+
+	// 订阅账单没有充值语义：管理员补单时按订阅完成，直接发放订阅权益。
+	if order := GetSubscriptionOrderByTradeNo(tradeNo); order != nil {
+		if order.Status != common.TopUpStatusPending {
+			return common.NewMessage("Order is not pending payment and cannot be completed")
+		}
+		return CompleteSubscriptionOrder(tradeNo, "", "", "")
 	}
 
 	refCol := "`trade_no`"

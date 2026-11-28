@@ -27,8 +27,6 @@ import type {
   ResetUserSubscriptionsRequest,
   ResetPlanSubscriptionsRequest,
   SubscriptionResetResult,
-  SubscriptionPayResponse,
-  SubscriptionPayRequest,
   SelfSubscriptionData,
 } from './types'
 
@@ -131,36 +129,11 @@ export async function resetPlanSubscriptions(
 }
 
 // ============================================================================
-// User-facing Subscription Payment
+// User-facing Subscription Payments
 // ============================================================================
 
-export async function paySubscriptionStripe(
-  data: SubscriptionPayRequest
-): Promise<SubscriptionPayResponse> {
-  const res = await api.post('/api/subscription/stripe/pay', data)
-  return res.data
-}
-
-export async function paySubscriptionCreem(
-  data: SubscriptionPayRequest
-): Promise<SubscriptionPayResponse> {
-  const res = await api.post('/api/subscription/creem/pay', data)
-  return res.data
-}
-
-export async function paySubscriptionWaffoPancake(
-  data: SubscriptionPayRequest
-): Promise<SubscriptionPayResponse> {
-  const res = await api.post('/api/subscription/waffo-pancake/pay', data)
-  return res.data
-}
-
-export async function paySubscriptionBalance(
-  data: SubscriptionPayRequest
-): Promise<SubscriptionPayResponse> {
-  const res = await api.post('/api/subscription/balance/pay', data)
-  return res.data
-}
+// Subscription purchases are billed through /api/bill: a pending bill is
+// created first and paid on the bill detail page.
 
 // Mints a Pancake OnetimeProduct (see controller for the OnetimeProduct vs
 // SubscriptionProduct rationale) using persisted creds + StoreID.
@@ -189,16 +162,6 @@ export async function listWaffoPancakeSubscriptionProductOptions(): Promise<
     '/api/option/waffo-pancake/subscription-product-options'
   )
   return res.data
-}
-
-export async function paySubscriptionEpay(
-  data: SubscriptionPayRequest & { payment_method: string }
-): Promise<SubscriptionPayResponse & { url?: string }> {
-  const res = await api.post('/api/subscription/epay/pay', data)
-  return {
-    ...res.data,
-    url: res.data.url || (res as unknown as { url?: string }).url,
-  }
 }
 
 // ============================================================================

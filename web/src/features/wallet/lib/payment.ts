@@ -24,7 +24,7 @@ import {
   DEFAULT_PAYMENT_TYPE,
   DEFAULT_MIN_TOPUP,
 } from '../constants'
-import type { PaymentMethod, PresetAmount, TopupInfo } from '../types'
+import type { PresetAmount, TopupInfo } from '../types'
 
 // ============================================================================
 // Payment Processing Functions
@@ -44,46 +44,6 @@ export function getPaymentErrorTranslation(
     return undefined
   }
   return getServerMessage(body)
-}
-
-/**
- * Check if browser is Safari
- */
-function isSafariBrowser(): boolean {
-  return (
-    navigator.userAgent.includes('Safari') &&
-    !navigator.userAgent.includes('Chrome')
-  )
-}
-
-/**
- * Submit payment form (for non-Stripe payments)
- */
-export function submitPaymentForm(
-  url: string,
-  params: Record<string, unknown>
-): void {
-  const form = document.createElement('form')
-  form.action = url
-  form.method = 'POST'
-
-  // Don't open in new tab for Safari
-  if (!isSafariBrowser()) {
-    form.target = '_blank'
-  }
-
-  // Add form parameters
-  Object.entries(params).forEach(([key, value]) => {
-    const input = document.createElement('input')
-    input.type = 'hidden'
-    input.name = key
-    input.value = String(value)
-    form.appendChild(input)
-  })
-
-  document.body.appendChild(form)
-  form.submit()
-  document.body.removeChild(form)
 }
 
 /**
@@ -109,32 +69,6 @@ export function isWaffoPayment(paymentType: string): boolean {
  */
 export function isWaffoPancakePayment(paymentType: string): boolean {
   return paymentType === PAYMENT_TYPES.WAFFO_PANCAKE
-}
-
-export interface PaymentProcessors {
-  regular: (topupAmount: number, paymentType: string) => Promise<boolean>
-  waffo: (topupAmount: number, payMethodIndex: number) => Promise<boolean>
-  waffoPancake: (topupAmount: number) => Promise<boolean>
-}
-
-export async function dispatchSelectedPayment(
-  paymentMethod: PaymentMethod,
-  topupAmount: number,
-  waffoMethodIndex: number | null,
-  processors: PaymentProcessors
-): Promise<boolean> {
-  if (isWaffoPayment(paymentMethod.type)) {
-    if (waffoMethodIndex === null) {
-      return false
-    }
-    return processors.waffo(topupAmount, waffoMethodIndex)
-  }
-
-  if (isWaffoPancakePayment(paymentMethod.type)) {
-    return processors.waffoPancake(topupAmount)
-  }
-
-  return processors.regular(topupAmount, paymentMethod.type)
 }
 
 /**

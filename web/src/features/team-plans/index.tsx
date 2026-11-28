@@ -16,7 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Check, Sparkles } from 'lucide-react'
+import { useNavigate } from '@tanstack/react-router'
+import type { TFunction } from 'i18next'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -25,59 +26,113 @@ import { ErrorState } from '@/components/error-state'
 import { PublicLayout } from '@/components/layout'
 import { LoadingState } from '@/components/loading-state'
 import { PageTransition } from '@/components/page-transition'
-import { StatusBadge } from '@/components/status-badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
-import { Separator } from '@/components/ui/separator'
+import { createSubscriptionBill } from '@/features/bills/api'
+import { getServiceCatalog } from '@/features/service-catalog/api'
+import { ServiceDisplayCard } from '@/features/service-catalog/components/service-display-card'
+import type {
+  PublicPersonalSubscription,
+  PublicTeamService,
+  ServiceCatalog,
+  ServiceDisplayField,
+} from '@/features/service-catalog/types'
+import { formatDuration, formatResetPeriod } from '@/features/subscriptions/lib'
+import { TeamPlanPurchaseDialog } from '@/features/team-plans/components/team-plan-purchase-dialog'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { getTeamPlans } from './api'
-import { TeamPlanPurchaseDialog } from './components/team-plan-purchase-dialog'
-import type { TeamPlanRecord } from './types'
-
-function parseGroupRatios(raw: string | undefined): [string, number][] {
-  if (!raw) return []
-  try {
-    const parsed = JSON.parse(raw) as Record<string, number>
-    return Object.entries(parsed)
-  } catch {
-    return []
-  }
+function personalFields(
+  plan: PublicPersonalSubscription,
+  t: TFunction
+): ServiceDisplayField[] {
+  const duration = formatDuration(
+    {
+      duration_unit: plan.duration_unit,
+      duration_value: plan.duration_value,
+      custom_seconds: plan.custom_seconds,
+    },
+    t
+  )
+  const resetPeriod = formatResetPeriod(
+    {
+      quota_reset_period: plan.quota_reset_period,
+      quota_reset_custom_seconds: plan.quota_reset_custom_seconds,
+    },
+    t
+  )
+  const quota =
+    plan.total_amount > 0 ? formatQuota(plan.total_amount) : t('Unlimited')
+  return [
+    { key: 'quota', label: t('Plan quota'), value: quota },
+    { key: 'duration', label: t('Validity period'), value: duration },
+    { key: 'reset_period', label: t('Quota reset period'), value: resetPeriod },
+  ]
 }
 
-function parseAllowedModels(raw: string | undefined): string[] {
-  if (!raw) return []
-  try {
-    return JSON.parse(raw) as string[]
-  } catch {
-    return []
-  }
+function teamFields(
+  plan: PublicTeamService,
+  t: (key: string) => string
+): ServiceDisplayField[] {
+  return [
+    {
+      key: 'quota_per_seat',
+      label: t('Per-seat quota'),
+      value: formatQuota(plan.quota_per_seat),
+    },
+    {
+      key: 'duration_months',
+      label: t('Duration'),
+      value: `${plan.duration_months || 1} ${t('months')}`,
+    },
+    {
+      key: 'min_seats',
+      label: t('Minimum seats'),
+      value: String(plan.min_seats || 1),
+    },
+    {
+      key: 'max_seats',
+      label: t('Maximum seats'),
+      value: plan.max_seats > 0 ? String(plan.max_seats) : t('Unlimited'),
+    },
+    {
+      key: 'shared_pool',
+      label: t('Shared quota'),
+      value: plan.shared_pool_enabled
+        ? t('Shared quota pool')
+        : t('Independent seat quota'),
+    },
+  ]
 }
 
 export function TeamPlans() {
-  const { t } = useTranslation()
-  const { auth } = useAuthStore()
-
-  const [plans, setPlans] = useState<TeamPlanRecord[]>([])
+  const { t, i18n } = useTranslation()
+  const navigate = useNavigate()
+  const authUser = useAuthStore((state) => state.auth.user)
+  const [catalog, setCatalog] = useState<ServiceCatalog>({
+    personal_subscriptions: [],
+    team_services: [],
+  })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [purchaseOpen, setPurchaseOpen] = useState(false)
-  const [selectedPlan, setSelectedPlan] = useState<TeamPlanRecord | null>(null)
+  const [teamPurchaseOpen, setTeamPurchaseOpen] = useState(false)
+  const [selectedTeamPlan, setSelectedTeamPlan] =
+    useState<PublicTeamService | null>(null)
+  const [openingSubscription, setOpeningSubscription] = useState(false)
 
-  const fetchPlans = useCallback(async () => {
+  const fetchCatalog = useCallback(async () => {
     setLoading(true)
     setError(null)
     try {
-      const res = await getTeamPlans()
-      if (res.success) {
-        setPlans(res.data || [])
+      const response = await getServiceCatalog()
+      if (response.success && response.data) {
+        setCatalog(response.data)
       } else {
-        setError(res.message || t('Failed to load subscription services'))
+        setError(response.message || t('Failed to load subscription services'))
       }
-    } catch (e) {
-      handleServerError(e, t('Failed to load subscription services'))
+    } catch (cause) {
+      handleServerError(cause, t('Failed to load subscription services'))
       setError(t('Failed to load subscription services'))
     } finally {
       setLoading(false)
@@ -85,133 +140,131 @@ export function TeamPlans() {
   }, [t])
 
   useEffect(() => {
-    void fetchPlans()
-  }, [fetchPlans])
+    void fetchCatalog()
+  }, [fetchCatalog])
 
-  const userQuota = Number(auth.user?.quota || 0)
+  const requireLogin = () => {
+    if (authUser) return true
+    void navigate({ href: '/sign-in?redirect=%2Fteam-plans' })
+    return false
+  }
+
+  const openPersonalSubscription = async (planId: number) => {
+    if (!requireLogin() || openingSubscription) return
+    setOpeningSubscription(true)
+    try {
+      const response = await createSubscriptionBill(planId)
+      const tradeNo = response.data?.trade_no
+      if (!response.success || !tradeNo) {
+        handleServerError(response, t('Failed to create bill'))
+        return
+      }
+      await navigate({
+        to: '/bills/$billId',
+        params: { billId: tradeNo },
+      })
+    } catch (cause) {
+      handleServerError(cause, t('Failed to create bill'))
+    } finally {
+      setOpeningSubscription(false)
+    }
+  }
+
+  const openTeamPurchase = (plan: PublicTeamService) => {
+    if (!requireLogin()) return
+    setSelectedTeamPlan(plan)
+    setTeamPurchaseOpen(true)
+  }
+
+  const personalCount = catalog.personal_subscriptions.length
+  const teamCount = catalog.team_services.length
+  const userQuota = Number(authUser?.quota || 0)
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
 
   return (
     <PublicLayout showMainContainer={false}>
       <PageTransition className='mx-auto w-full max-w-[1280px] px-3 pt-16 pb-8 sm:px-6 sm:pt-20 sm:pb-10 xl:px-8'>
-        <header className='mb-6 space-y-2'>
+        <header className='mb-7 space-y-2'>
           <h1 className='text-2xl font-bold'>{t('Subscription Services')}</h1>
           <p className='text-muted-foreground max-w-3xl text-sm'>
-            {t(
-              'Teams get their own quota account, keys and usage, isolated from the personal wallet'
-            )}
+            {t('Browse personal subscriptions and team services')}
           </p>
         </header>
 
         {loading && <LoadingState />}
         {!loading && error && (
-          <ErrorState description={error} onRetry={() => void fetchPlans()} />
+          <ErrorState description={error} onRetry={() => void fetchCatalog()} />
         )}
-        {!loading && !error && plans.length === 0 && (
+        {!loading && !error && personalCount + teamCount === 0 && (
           <EmptyState
             title={t('No subscription services available')}
             description={t('Subscription services have not been published yet')}
           />
         )}
-        {!loading && !error && plans.length > 0 && (
-          <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3'>
-            {plans.map((plan, index) => {
-              const isPopular = index === 0 && plans.length > 1
-              const price = Number(plan.price_per_seat || 0).toFixed(2)
-              const groupRatios = parseGroupRatios(plan.group_ratios)
-              const allowedModels = parseAllowedModels(plan.allowed_models)
-              const benefits = [
-                `${t('Per-seat quota')}: ${formatQuota(plan.quota_per_seat)}`,
-                `${t('Validity Period')}: ${t('{{count}} month(s)', {
-                  count: plan.duration_months || 1,
-                })}`,
-                plan.shared_pool_enabled
-                  ? `${t('Shared quota pool')}`
-                  : `${t('Independent seat quota')}`,
-                `${t('Max seats')}: ${plan.max_seats > 0 ? plan.max_seats : t('Unlimited')}`,
-                ...groupRatios
-                  .slice(0, 4)
-                  .map(
-                    ([group, ratio]) => `${t('Group ratio')} ${group}: ${ratio}`
-                  ),
-                allowedModels.length > 0
-                  ? `${t('Allowed models')}: ${allowedModels.slice(0, 3).join(', ')}${allowedModels.length > 3 ? '…' : ''}`
-                  : `${t('Allowed models')}: ${t('All models')}`,
-              ]
 
-              return (
-                <Card
-                  key={plan.id}
-                  className={
-                    isPopular ? 'border-primary/70 shadow-sm' : undefined
-                  }
-                >
-                  <CardContent className='flex h-full flex-col p-3.5 sm:p-4'>
-                    <div className='mb-2 flex items-start justify-between gap-3'>
-                      <div className='min-w-0'>
-                        <h4 className='truncate font-semibold'>{plan.title}</h4>
-                        {plan.subtitle && (
-                          <p className='text-muted-foreground truncate text-xs'>
-                            {plan.subtitle}
-                          </p>
-                        )}
-                      </div>
-                      {isPopular && (
-                        <StatusBadge
-                          variant='info'
-                          copyable={false}
-                          className='shrink-0'
-                        >
-                          <Sparkles className='h-3 w-3' />
-                          {t('Recommended')}
-                        </StatusBadge>
-                      )}
-                    </div>
+        {!loading && !error && personalCount > 0 && (
+          <section className='mb-9 space-y-3' aria-labelledby='personal-plans'>
+            <h2 id='personal-plans' className='text-lg font-semibold'>
+              {t('Personal Subscriptions')}
+            </h2>
+            <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3'>
+              {catalog.personal_subscriptions.map((plan) => {
+                const fields = personalFields(plan, t)
+                const duration =
+                  fields.find((field) => field.key === 'duration')?.value || ''
+                return (
+                  <ServiceDisplayCard
+                    key={`personal-${plan.id}`}
+                    title={plan.title}
+                    subtitle={plan.subtitle}
+                    price={formatBillingCurrencyFromUSD(plan.price_amount, {
+                      locale,
+                    })}
+                    terms={duration}
+                    config={plan.display_config}
+                    fields={fields}
+                    purchaseLabel={
+                      openingSubscription ? t('Loading...') : t('Subscribe Now')
+                    }
+                    purchaseDisabled={openingSubscription}
+                    onPurchase={() => void openPersonalSubscription(plan.id)}
+                  />
+                )
+              })}
+            </div>
+          </section>
+        )}
 
-                    <div className='py-2'>
-                      <span className='text-primary text-2xl font-bold'>
-                        ${price}
-                      </span>
-                      <span className='text-muted-foreground ml-1 text-xs'>
-                        / {t('seat')} / {t('month')}
-                      </span>
-                    </div>
-
-                    <div className='flex-1 space-y-1.5 pb-3'>
-                      {benefits.map((label) => (
-                        <div
-                          key={label}
-                          className='text-muted-foreground flex items-start gap-2 text-xs'
-                        >
-                          <Check className='text-primary mt-0.5 h-3 w-3 shrink-0' />
-                          <span>{label}</span>
-                        </div>
-                      ))}
-                    </div>
-
-                    <Separator className='mb-3' />
-                    <Button
-                      variant='outline'
-                      className='w-full'
-                      onClick={() => {
-                        setSelectedPlan(plan)
-                        setPurchaseOpen(true)
-                      }}
-                    >
-                      {t('Subscribe Now')}
-                    </Button>
-                  </CardContent>
-                </Card>
-              )
-            })}
-          </div>
+        {!loading && !error && teamCount > 0 && (
+          <section className='space-y-3' aria-labelledby='team-services'>
+            <h2 id='team-services' className='text-lg font-semibold'>
+              {t('Team Services')}
+            </h2>
+            <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3'>
+              {catalog.team_services.map((plan) => (
+                <ServiceDisplayCard
+                  key={`team-${plan.id}`}
+                  title={plan.title}
+                  subtitle={plan.subtitle}
+                  price={formatBillingCurrencyFromUSD(plan.price_per_seat, {
+                    locale,
+                  })}
+                  terms={`${t('seat')} / ${t('month')}`}
+                  config={plan.display_config}
+                  fields={teamFields(plan, t)}
+                  purchaseLabel={t('Subscribe Now')}
+                  onPurchase={() => openTeamPurchase(plan)}
+                />
+              ))}
+            </div>
+          </section>
         )}
 
         <TeamPlanPurchaseDialog
-          open={purchaseOpen}
-          onOpenChange={setPurchaseOpen}
-          plan={selectedPlan}
+          open={teamPurchaseOpen}
+          onOpenChange={setTeamPurchaseOpen}
+          plan={selectedTeamPlan}
           userQuota={userQuota}
-          onPurchaseSuccess={fetchPlans}
         />
       </PageTransition>
     </PublicLayout>

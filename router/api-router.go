@@ -122,15 +122,10 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/topup/info", controller.GetTopUpInfo)
 				selfRoute.GET("/topup/self", controller.GetUserTopUps)
 				selfRoute.POST("/topup", middleware.CriticalRateLimit(), controller.TopUp)
-				selfRoute.POST("/pay", middleware.CriticalRateLimit(), controller.RequestEpay)
 				selfRoute.POST("/amount", controller.RequestAmount)
-				selfRoute.POST("/stripe/pay", middleware.CriticalRateLimit(), controller.RequestStripePay)
 				selfRoute.POST("/stripe/amount", controller.RequestStripeAmount)
-				selfRoute.POST("/creem/pay", middleware.CriticalRateLimit(), controller.RequestCreemPay)
 				selfRoute.POST("/waffo/amount", controller.RequestWaffoAmount)
-				selfRoute.POST("/waffo/pay", middleware.CriticalRateLimit(), controller.RequestWaffoPay)
 				selfRoute.POST("/waffo-pancake/amount", controller.RequestWaffoPancakeAmount)
-				selfRoute.POST("/waffo-pancake/pay", middleware.CriticalRateLimit(), controller.RequestWaffoPancakePay)
 				selfRoute.POST("/aff_transfer", middleware.UserCriticalRateLimit("aff-transfer"), controller.TransferAffQuota)
 				selfRoute.PUT("/setting", controller.UpdateUserSetting)
 
@@ -186,11 +181,6 @@ func SetApiRouter(router *gin.Engine) {
 			subscriptionRoute.GET("/plans", controller.GetSubscriptionPlans)
 			subscriptionRoute.GET("/self", controller.GetSubscriptionSelf)
 			subscriptionRoute.PUT("/self/preference", controller.UpdateSubscriptionPreference)
-			subscriptionRoute.POST("/balance/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestBalancePay)
-			subscriptionRoute.POST("/epay/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestEpay)
-			subscriptionRoute.POST("/stripe/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestStripePay)
-			subscriptionRoute.POST("/creem/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestCreemPay)
-			subscriptionRoute.POST("/waffo-pancake/pay", middleware.CriticalRateLimit(), controller.SubscriptionRequestWaffoPancakePay)
 		}
 		subscriptionAdminRoute := apiRouter.Group("/subscription/admin")
 		subscriptionAdminRoute.Use(middleware.AdminAuth())
@@ -208,6 +198,26 @@ func SetApiRouter(router *gin.Engine) {
 			subscriptionAdminRoute.POST("/users/:id/subscriptions/reset", controller.AdminResetUserSubscriptionsByPlan)
 			subscriptionAdminRoute.POST("/user_subscriptions/:id/invalidate", controller.AdminInvalidateUserSubscription)
 			subscriptionAdminRoute.DELETE("/user_subscriptions/:id", controller.AdminDeleteUserSubscription)
+		}
+
+		// Bills: unified wallet top-up and subscription order history. A
+		// subscription purchase creates a pending bill first; payment happens
+		// on the bill detail page afterwards.
+		billRoute := apiRouter.Group("/bill")
+		billRoute.Use(middleware.UserAuth())
+		{
+			billRoute.GET("", controller.GetBills)
+			billRoute.POST("", middleware.CriticalRateLimit(), controller.CreateBill)
+			billRoute.POST("/topup", middleware.CriticalRateLimit(), controller.CreateTopUpBill)
+			billRoute.GET("/:trade_no", controller.GetBillDetail)
+			billRoute.POST("/:trade_no/pay", middleware.CriticalRateLimit(), controller.PayBill)
+			billRoute.POST("/:trade_no/cancel", middleware.CriticalRateLimit(), controller.CancelBill)
+		}
+		billAdminRoute := apiRouter.Group("/bill/admin")
+		billAdminRoute.Use(middleware.AdminAuth())
+		{
+			billAdminRoute.GET("", controller.GetAdminBills)
+			billAdminRoute.GET("/:trade_no", controller.GetAdminBillDetail)
 		}
 
 		// Team subscription workspace (§9.2): writes are session-only (see
@@ -245,12 +255,11 @@ func SetApiRouter(router *gin.Engine) {
 			teamRoute.POST("/seats/:id/allocation", middleware.CriticalRateLimit(), controller.AdjustSeatAllocation)
 			teamRoute.POST("/members/:id/base_limit", middleware.CriticalRateLimit(), controller.SetMemberBaseLimit)
 
-			// Purchase, renewal and add-on packs (§9.2).
+			// Team purchases create a pending bill first; payment happens on the
+			// bill detail page afterwards (§9.2).
 			teamRoute.GET("/subscription", controller.GetTeamSubscription)
-			teamRoute.POST("/seats/purchase", middleware.CriticalRateLimit(), controller.PurchaseTeamSeats)
-			teamRoute.POST("/subscription/renew", middleware.CriticalRateLimit(), controller.RenewTeamSubscription)
+			teamRoute.POST("/orders", middleware.CriticalRateLimit(), controller.CreateTeamOrder)
 			teamRoute.GET("/packs", controller.ListTeamPacks)
-			teamRoute.POST("/packs/purchase", middleware.CriticalRateLimit(), controller.PurchaseTeamPack)
 
 			// Usage views (§9.2, §4.10).
 			teamRoute.GET("/usage/summary", controller.GetTeamUsageSummary)
@@ -266,6 +275,7 @@ func SetApiRouter(router *gin.Engine) {
 
 		// Public team plan marketplace (§9.2).
 		apiRouter.GET("/team/plans", controller.GetTeamPlans)
+		apiRouter.GET("/service-catalog", controller.GetServiceCatalog)
 
 		teamAdminRoute := apiRouter.Group("/team/admin")
 		teamAdminRoute.Use(middleware.AdminAuth())

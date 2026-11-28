@@ -167,6 +167,8 @@ func main() {
 
 	// Subscription quota reset task (daily/weekly/monthly/custom)
 	service.StartSubscriptionQuotaResetTask()
+	// Close subscription bills whose 10-minute payment window elapsed.
+	service.StartSubscriptionBillExpiryTask()
 	service.StartTeamMaintenanceTask()
 
 	// Report this process as a system instance so the System Info page can show
@@ -371,14 +373,6 @@ func InitResources() error {
 		}
 	}
 	model.InitOptionMap()
-
-	// Demo data is opt-in and only for a development deployment; a failure must
-	// not prevent the gateway from starting.
-	if common.IsMasterNode && common.DemoSeedEnabled {
-		if err := model.SeedSubscriptionDemoData(); err != nil {
-			common.SysError(common.LogText("failed to insert the subscription demo data: %s", err.Error()))
-		}
-	}
 
 	// 清理旧的磁盘缓存文件
 	common.CleanupOldCacheFiles()

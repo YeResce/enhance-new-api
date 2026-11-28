@@ -19,8 +19,9 @@ import (
 type TeamPlan struct {
 	Id int `json:"id"`
 
-	Title    string `json:"title" gorm:"type:varchar(128);not null"`
-	Subtitle string `json:"subtitle" gorm:"type:varchar(255);default:''"`
+	Title         string `json:"title" gorm:"type:varchar(128);not null"`
+	Subtitle      string `json:"subtitle" gorm:"type:varchar(255);default:''"`
+	DisplayConfig string `json:"display_config" gorm:"type:text"`
 
 	// USD price per seat per month.
 	PricePerSeat float64 `json:"price_per_seat" gorm:"type:decimal(10,6);not null;default:0"`
@@ -74,6 +75,9 @@ func (p *TeamPlan) BeforeUpdate(tx *gorm.DB) error {
 }
 
 func (p *TeamPlan) NormalizeDefaults() {
+	if p.DisplayConfig == "" {
+		p.DisplayConfig = DefaultServiceDisplayConfigJSON(ServiceDisplayTeam)
+	}
 	if p.DurationMonths <= 0 {
 		p.DurationMonths = 1
 	}
@@ -102,6 +106,9 @@ func (p *TeamPlan) Validate() error {
 	}
 	if p.MaxSeats != 0 && p.MaxSeats < p.MinSeats {
 		return common.NewMessage("Max seats cannot be smaller than min seats")
+	}
+	if err := ValidateServiceDisplayConfig(p.DisplayConfig, ServiceDisplayTeam); err != nil {
+		return err
 	}
 	groupRatios, err := p.GetGroupRatios()
 	if err != nil {

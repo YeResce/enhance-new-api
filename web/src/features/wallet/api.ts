@@ -20,25 +20,16 @@ import { api } from '@/lib/api'
 
 import type {
   RedemptionRequest,
-  PaymentRequest,
   AmountRequest,
   AffiliateTransferRequest,
   ApiResponse,
   TopupInfoResponse,
   RedemptionResponse,
   AmountResponse,
-  PaymentResponse,
-  StripePaymentResponse,
+  CreateTopUpBillRequest,
+  CreateTopUpBillResponse,
   AffiliateCodeResponse,
   AffiliateTransferResponse,
-  BillingHistoryResponse,
-  CompleteOrderRequest,
-  CreemPaymentRequest,
-  CreemPaymentResponse,
-  WaffoPaymentRequest,
-  WaffoPaymentResponse,
-  WaffoPancakePaymentRequest,
-  WaffoPancakePaymentResponse,
 } from './types'
 
 // ============================================================================
@@ -107,57 +98,6 @@ export async function calculateWaffoAmount(
 }
 
 /**
- * Request regular payment
- */
-export async function requestPayment(
-  request: PaymentRequest
-): Promise<PaymentResponse> {
-  const res = await api.post('/api/user/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
-  return {
-    ...res.data,
-    url: res.data.url || (res as unknown as { url?: string }).url,
-  }
-}
-
-/**
- * Request Stripe payment
- */
-export async function requestStripePayment(
-  request: PaymentRequest
-): Promise<StripePaymentResponse> {
-  const res = await api.post('/api/user/stripe/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
-  return res.data
-}
-
-/**
- * Request Creem payment
- */
-export async function requestCreemPayment(
-  request: CreemPaymentRequest
-): Promise<CreemPaymentResponse> {
-  const res = await api.post('/api/user/creem/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
-  return res.data
-}
-
-/**
- * Request Waffo payment
- */
-export async function requestWaffoPayment(
-  request: WaffoPaymentRequest
-): Promise<WaffoPaymentResponse> {
-  const res = await api.post('/api/user/waffo/pay', request, {
-    skipBusinessError: true,
-  } as Record<string, unknown>)
-  return res.data
-}
-
-/**
  * Calculate payment amount for Waffo Pancake payment
  */
 export async function calculateWaffoPancakeAmount(
@@ -170,12 +110,13 @@ export async function calculateWaffoPancakeAmount(
 }
 
 /**
- * Request Waffo Pancake payment
+ * Create a pending top-up bill. No payment is started here; the bill detail
+ * page initiates the provider checkout after the user confirms payment.
  */
-export async function requestWaffoPancakePayment(
-  request: WaffoPancakePaymentRequest
-): Promise<WaffoPancakePaymentResponse> {
-  const res = await api.post('/api/user/waffo-pancake/pay', request, {
+export async function createTopUpBill(
+  request: CreateTopUpBillRequest
+): Promise<CreateTopUpBillResponse> {
+  const res = await api.post('/api/bill/topup', request, {
     skipBusinessError: true,
   } as Record<string, unknown>)
   return res.data
@@ -196,53 +137,5 @@ export async function transferAffiliateQuota(
   request: AffiliateTransferRequest
 ): Promise<AffiliateTransferResponse> {
   const res = await api.post('/api/user/aff_transfer', request)
-  return res.data
-}
-
-/**
- * Get billing history for current user
- */
-export async function getUserBillingHistory(
-  page: number,
-  pageSize: number,
-  keyword?: string
-): Promise<ApiResponse<BillingHistoryResponse>> {
-  const params = new URLSearchParams({
-    p: page.toString(),
-    page_size: pageSize.toString(),
-  })
-  if (keyword) {
-    params.append('keyword', keyword)
-  }
-  const res = await api.get(`/api/user/topup/self?${params.toString()}`)
-  return res.data
-}
-
-/**
- * Get billing history for all users (admin only)
- */
-export async function getAllBillingHistory(
-  page: number,
-  pageSize: number,
-  keyword?: string
-): Promise<ApiResponse<BillingHistoryResponse>> {
-  const params = new URLSearchParams({
-    p: page.toString(),
-    page_size: pageSize.toString(),
-  })
-  if (keyword) {
-    params.append('keyword', keyword)
-  }
-  const res = await api.get(`/api/user/topup?${params.toString()}`)
-  return res.data
-}
-
-/**
- * Complete a pending order (admin only)
- */
-export async function completeOrder(
-  request: CompleteOrderRequest
-): Promise<ApiResponse> {
-  const res = await api.post('/api/user/topup/complete', request)
   return res.data
 }

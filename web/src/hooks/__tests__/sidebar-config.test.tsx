@@ -104,12 +104,20 @@ describe('security sidebar visibility', () => {
       result.current
         .find((group) => group.id === 'personal')
         ?.items.map((item) => item.title)
-    ).toEqual(['Wallet', 'Profile', 'Security & Access'])
+    ).toEqual(['Wallet', 'Bills', 'Team', 'Profile', 'Security & Access'])
     expect(
       result.current
         .flatMap((group) => group.items)
         .some((item) => item.title === 'API Keys')
     ).toBe(true)
+  })
+  it('disabling the bill module hides the Bills entry but keeps Wallet', () => {
+    const { result } = sidebarFor({ personal: { enabled: true, bill: false } })
+    const titles = result.current
+      .flatMap((group) => group.items)
+      .map((item) => item.title)
+    expect(titles).not.toContain('Bills')
+    expect(titles).toContain('Wallet')
   })
   it.each([
     [{ personal: { enabled: true, security: false } }, undefined],

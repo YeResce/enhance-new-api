@@ -69,7 +69,7 @@ function SubscriptionsContent() {
             {section === 'team-plans' && (
               <Button
                 size='sm'
-                onClick={() => teamPlansAdminRef.current?.openCreateDialog()}
+                onClick={() => teamPlansAdminRef.current?.openCreateDrawer()}
               >
                 <Plus className='h-4 w-4' />
                 {t('Create Subscription Service')}
@@ -78,7 +78,7 @@ function SubscriptionsContent() {
             {section === 'packs' && (
               <Button
                 size='sm'
-                onClick={() => teamPacksAdminRef.current?.openCreateDialog()}
+                onClick={() => teamPacksAdminRef.current?.openCreateDrawer()}
               >
                 <Plus className='h-4 w-4' />
                 {t('Create Pack')}

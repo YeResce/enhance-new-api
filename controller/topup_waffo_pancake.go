@@ -339,59 +339,53 @@ func getWaffoPancakeBuyerIdentity(user *model.User) string {
 	return service.WaffoPancakeBuyerIdentityFromUserID(user.Id)
 }
 
-func RequestWaffoPancakePay(c *gin.Context) {
+func createWaffoPancakeTopUpBill(c *gin.Context, userId int, req *CreateTopUpBillRequest) (*model.TopUp, error) {
 	if !isWaffoPancakeTopUpEnabled() {
-		paymentError(c, common.NewMessage("Waffo Pancake configuration is incomplete"))
-		return
-	}
-
-	var req WaffoPancakePayRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		paymentError(c, common.NewMessage("Invalid parameters"))
-		return
+		return nil, common.NewMessage("Waffo Pancake configuration is incomplete")
 	}
 	if req.Amount < int64(setting.WaffoPancakeMinTopUp) {
-		paymentError(c, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": setting.WaffoPancakeMinTopUp}))
-		return
+		return nil, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": setting.WaffoPancakeMinTopUp})
 	}
-	id := c.GetInt("id")
-	if rejectInvalidTopUpQuota(c, id, req.Amount) {
-		return
+	if err := validateUserTopUpQuota(userId, req.Amount); err != nil {
+		return nil, err
 	}
 
-	user, err := model.GetUserById(id, false)
-	if err != nil || user == nil {
-		paymentError(c, common.NewMessage("User does not exist"))
-		return
+	if user, err := model.GetUserById(userId, false); err != nil || user == nil {
+		return nil, common.NewMessage("User does not exist")
 	}
 
-	group, err := model.GetUserGroup(id, true)
+	group, err := model.GetUserGroup(userId, true)
 	if err != nil {
-		paymentError(c, common.NewMessage("Failed to get the user group"))
-		return
+		return nil, common.NewMessage("Failed to get the user group")
 	}
-
 	payMoney := getWaffoPancakePayMoney(req.Amount, group)
 	if payMoney < 0.01 {
-		paymentError(c, common.NewMessage("Payment amount is too low"))
-		return
+		return nil, common.NewMessage("Payment amount is too low")
 	}
 
-	tradeNo := fmt.Sprintf("WAFFO_PANCAKE-%d-%d-%s", id, time.Now().UnixMilli(), randstr.String(6))
 	topUp := &model.TopUp{
-		UserId:          id,
+		UserId:          userId,
 		Amount:          normalizeWaffoPancakeTopUpAmount(req.Amount),
 		Money:           payMoney,
-		TradeNo:         tradeNo,
+		TradeNo:         fmt.Sprintf("WAFFO_PANCAKE-%d-%d-%s", userId, time.Now().UnixMilli(), randstr.String(6)),
 		PaymentMethod:   model.PaymentMethodWaffoPancake,
 		PaymentProvider: model.PaymentProviderWaffoPancake,
-		CreateTime:      time.Now().Unix(),
+		CreateTime:      common.GetTimestamp(),
 		Status:          common.TopUpStatusPending,
 	}
 	if err := topUp.Insert(); err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Waffo Pancake failed to create top-up order user_id=%d trade_no=%s amount=%d error=%q", id, tradeNo, req.Amount, err.Error()))
-		paymentError(c, common.NewMessage("Failed to create order"))
-		return
+		logger.LogError(c.Request.Context(), common.LogText("Waffo Pancake failed to create top-up order user_id=%d trade_no=%s amount=%d error=%q", userId, topUp.TradeNo, req.Amount, err.Error()))
+		return nil, common.NewMessage("Failed to create order")
+	}
+	return topUp, nil
+}
+
+// payTopUpBillWaffoPancake creates the hosted checkout session for a pending
+// Waffo Pancake top-up bill.
+func payTopUpBillWaffoPancake(c *gin.Context, topUp *model.TopUp) (*BillPaymentInstruction, error) {
+	user, err := model.GetUserById(topUp.UserId, false)
+	if err != nil || user == nil {
+		return nil, common.NewMessage("User does not exist")
 	}
 
 	expiresInSeconds := 45 * 60
@@ -399,33 +393,24 @@ func RequestWaffoPancakePay(c *gin.Context) {
 		ProductID:     setting.WaffoPancakeProductID,
 		BuyerIdentity: getWaffoPancakeBuyerIdentity(user),
 		PriceSnapshot: &service.WaffoPancakePriceSnapshot{
-			Amount:      formatWaffoPancakeAmount(payMoney),
+			Amount:      formatWaffoPancakeAmount(topUp.Money),
 			TaxCategory: "saas",
 		},
 		BuyerEmail:              getWaffoPancakeBuyerEmail(user),
 		ExpiresInSeconds:        &expiresInSeconds,
-		OrderMerchantExternalID: tradeNo,
+		OrderMerchantExternalID: topUp.TradeNo,
 	})
 	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Waffo Pancake failed to create checkout session user_id=%d trade_no=%s error=%q", id, tradeNo, err.Error()))
-		topUp.Status = common.TopUpStatusFailed
-		_ = topUp.Update()
-		paymentError(c, common.NewMessage("Failed to start payment"))
-		return
+		logger.LogError(c.Request.Context(), common.LogText("Waffo Pancake failed to create checkout session user_id=%d trade_no=%s error=%q", topUp.UserId, topUp.TradeNo, err.Error()))
+		return nil, common.NewMessage("Failed to start payment")
 	}
-	logger.LogInfo(c.Request.Context(), common.LogText("Waffo Pancake top-up order created user_id=%d trade_no=%s session_id=%s amount=%d money=%.2f", id, tradeNo, session.SessionID, req.Amount, payMoney))
+	logger.LogInfo(c.Request.Context(), common.LogText("Waffo Pancake top-up order created user_id=%d trade_no=%s session_id=%s amount=%d money=%.2f", topUp.UserId, topUp.TradeNo, session.SessionID, topUp.Amount, topUp.Money))
 
-	c.JSON(http.StatusOK, gin.H{
-		"message": "success",
-		"data": gin.H{
-			"checkout_url":     session.CheckoutURL,
-			"session_id":       session.SessionID,
-			"expires_at":       session.ExpiresAt,
-			"order_id":         tradeNo,
-			"token":            session.Token,
-			"token_expires_at": session.TokenExpiresAt,
-		},
-	})
+	return &BillPaymentInstruction{
+		Kind:   BillInstructionRedirect,
+		URL:    session.CheckoutURL,
+		NewTab: false,
+	}, nil
 }
 
 func WaffoPancakeWebhook(c *gin.Context) {
@@ -480,10 +465,11 @@ func WaffoPancakeWebhook(c *gin.Context) {
 		return
 	}
 
-	// Dispatch by trade_no prefix. OrderMerchantExternalID = our trade_no;
-	// OrderID is Pancake's internal ORD_* (logs only).
+	// Dispatch by local order type: OrderMerchantExternalID = our trade_no;
+	// OrderID is Pancake's internal ORD_* (logs only). Subscription bills use a
+	// generic trade number, so the order table (not a prefix) decides.
 	rawTradeNo := strings.TrimSpace(event.Data.OrderMerchantExternalID)
-	isSubscription := strings.HasPrefix(rawTradeNo, "WAFFO_PANCAKE_SUB-")
+	isSubscription := model.GetSubscriptionOrderByTradeNo(rawTradeNo) != nil
 
 	if isSubscription {
 		tradeNo, err := service.ResolveWaffoPancakeSubscriptionTradeNo(event)

@@ -17,8 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
+import { getAdminTeamPacks } from '../api'
 import { TeamPacksAdmin } from '../components/team-packs-admin'
 import { TeamPlansAdmin } from '../components/team-plans-admin'
 import { TeamTeamsAdmin } from '../components/team-teams-admin'
@@ -64,6 +66,31 @@ describe('team subscription admin tables', () => {
     expect(
       screen.queryByText('Add-on packs are permanent and non-refundable')
     ).not.toBeInTheDocument()
+  })
+
+  it('opens an add-on pack editor from the right side', async () => {
+    vi.mocked(getAdminTeamPacks).mockResolvedValue({
+      success: true,
+      data: [
+        {
+          id: 1,
+          name: 'Extra quota',
+          description: '',
+          price: 5,
+          quota: 100000,
+          enabled: true,
+          sort_order: 0,
+        },
+      ],
+    })
+    const user = userEvent.setup()
+    render(<TeamPacksAdmin />)
+
+    await user.click(await screen.findByRole('button', { name: 'Edit' }))
+
+    expect(
+      await screen.findByRole('dialog', { name: 'Edit Pack' })
+    ).toHaveAttribute('data-side', 'right')
   })
 
   it('renders teams as a full-page table with server pagination', async () => {

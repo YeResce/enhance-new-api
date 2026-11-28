@@ -28,6 +28,7 @@ export interface AdminTeamPlan {
   id: number
   title: string
   subtitle: string
+  display_config: string
   price_per_seat: number
   quota_per_seat: number
   duration_months: number

@@ -26,6 +26,7 @@ export const subscriptionPlanSchema = z.object({
   id: z.number(),
   title: z.string(),
   subtitle: z.string().optional(),
+  display_config: z.string().optional(),
   price_amount: z.number(),
   currency: z.string().default('USD'),
   duration_unit: z.enum(['year', 'month', 'day', 'hour', 'custom']),
@@ -87,30 +88,6 @@ export interface ApiResponse<T = unknown> {
 
 export interface PlanPayload {
   plan: Partial<SubscriptionPlan>
-}
-
-export interface SubscriptionPayRequest {
-  plan_id: number
-  payment_method?: string
-}
-
-export interface SubscriptionPayResponse {
-  success: boolean
-  message?: string
-  data?: {
-    // Stripe-style hosted checkout link.
-    pay_link?: string
-    // Waffo Pancake / Creem hosted checkout URL.
-    checkout_url?: string
-    // Pancake-only: order metadata + self-service buyer session token,
-    // surfaced for future flows (refund / cancel from new-api's own UI).
-    session_id?: string
-    expires_at?: number | string
-    order_id?: string
-    token?: string
-    token_expires_at?: number | string
-  }
-  url?: string
 }
 
 export interface CreateUserSubscriptionRequest {
