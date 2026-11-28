@@ -316,6 +316,24 @@ func GetTeamPlanById(id int) (*TeamPlan, error) {
 	return &plan, nil
 }
 
+// getTeamPlanByIdTx reads a plan inside a transaction, bypassing the cache:
+// purchase decisions need the committed row and the transaction-scoped
+// connection (the global DB would starve on a single-connection test pool).
+func getTeamPlanByIdTx(tx *gorm.DB, id int) (*TeamPlan, error) {
+	if tx == nil {
+		return GetTeamPlanById(id)
+	}
+	var plan TeamPlan
+	if err := tx.First(&plan, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrTeamPlanNotFound
+		}
+		return nil, err
+	}
+	plan.NormalizeDefaults()
+	return &plan, nil
+}
+
 // ListEnabledTeamPlans returns purchasable plans for the marketplace.
 func ListEnabledTeamPlans() ([]*TeamPlan, error) {
 	var plans []*TeamPlan
@@ -371,6 +389,20 @@ func GetTeamQuotaPackById(id int) (*TeamQuotaPack, error) {
 	}
 	var pack TeamQuotaPack
 	if err := DB.First(&pack, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrTeamPackNotFound
+		}
+		return nil, err
+	}
+	return &pack, nil
+}
+
+func getTeamQuotaPackByIdTx(tx *gorm.DB, id int) (*TeamQuotaPack, error) {
+	if tx == nil {
+		return GetTeamQuotaPackById(id)
+	}
+	var pack TeamQuotaPack
+	if err := tx.First(&pack, "id = ?", id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrTeamPackNotFound
 		}

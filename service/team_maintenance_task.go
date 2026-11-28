@@ -60,10 +60,14 @@ func runTeamMaintenanceOnce() {
 	if err != nil {
 		logger.LogWarn(ctx, common.LogText("team subscription expiry failed: %v", err))
 	}
+	refundedSeats, err := model.RefundUnactivatedTeamSeats(teamMaintenanceBatchSize)
+	if err != nil {
+		logger.LogWarn(ctx, common.LogText("team seat refund failed: %v", err))
+	}
 	if err := model.FreezeDueTeamSubscriptions(teamMaintenanceBatchSize); err != nil {
 		logger.LogWarn(ctx, common.LogText("team subscription freeze failed: %v", err))
 	}
-	if common.DebugEnabled && (expiredInvitations > 0 || expiredSubscriptions > 0) {
-		logger.LogDebug(ctx, "team maintenance: expired_invitations=%d, expired_subscriptions=%d", expiredInvitations, expiredSubscriptions)
+	if common.DebugEnabled && (expiredInvitations > 0 || expiredSubscriptions > 0 || refundedSeats > 0) {
+		logger.LogDebug(ctx, "team maintenance: expired_invitations=%d, expired_subscriptions=%d, refunded_seats=%d", expiredInvitations, expiredSubscriptions, refundedSeats)
 	}
 }
