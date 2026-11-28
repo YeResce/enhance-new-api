@@ -251,6 +251,11 @@ func SetApiRouter(router *gin.Engine) {
 			teamRoute.POST("/subscription/renew", middleware.CriticalRateLimit(), controller.RenewTeamSubscription)
 			teamRoute.GET("/packs", controller.ListTeamPacks)
 			teamRoute.POST("/packs/purchase", middleware.CriticalRateLimit(), controller.PurchaseTeamPack)
+
+			// Usage views (§9.2, §4.10).
+			teamRoute.GET("/usage/summary", controller.GetTeamUsageSummary)
+			teamRoute.GET("/usage/members", controller.GetTeamUsageMembers)
+			teamRoute.GET("/usage/records", controller.GetTeamUsageRecords)
 		}
 
 		// Public team plan marketplace (§9.2).
@@ -267,6 +272,13 @@ func SetApiRouter(router *gin.Engine) {
 			teamAdminRoute.POST("/packs", controller.AdminCreateTeamQuotaPack)
 			teamAdminRoute.PUT("/packs/:id", controller.AdminUpdateTeamQuotaPack)
 			teamAdminRoute.DELETE("/packs/:id", controller.AdminDeleteTeamQuotaPack)
+
+			// Team administration (§9.3).
+			teamAdminRoute.GET("/teams", controller.AdminListTeams)
+			teamAdminRoute.GET("/teams/:id", controller.AdminGetTeam)
+			teamAdminRoute.POST("/teams/:id/quota", controller.AdminAdjustTeamQuota)
+			teamAdminRoute.POST("/teams/:id/subscription/invalidate", controller.AdminInvalidateTeamSubscription)
+			teamAdminRoute.GET("/teams/:id/ledger", controller.AdminGetTeamLedger)
 		}
 
 		// Subscription payment callbacks (no auth)
