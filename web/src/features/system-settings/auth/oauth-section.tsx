@@ -124,7 +124,7 @@ type FlatOAuthDefaults = {
 }
 
 const oauthTabContentClassName =
-  'grid min-w-0 gap-x-5 gap-y-6 lg:grid-cols-2 [&>[data-slot=form-item]]:min-w-0 lg:[&>[data-slot=form-item]:has([data-slot=switch])]:col-span-2'
+  'grid min-w-0 gap-x-5 gap-y-5 lg:grid-cols-2 [&>[data-slot=form-item]]:min-w-0'
 
 type OAuthSetupGuideRow = {
   label: ReactNode

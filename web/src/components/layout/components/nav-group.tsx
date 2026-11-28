@@ -65,8 +65,8 @@ export function NavGroup({ title, items }: NavGroupProps) {
   const href = useLocation({ select: (location) => location.href })
 
   return (
-    <SidebarGroup className='px-2 py-1'>
-      <SidebarGroupLabel className='text-muted-foreground/70 px-2 text-[11px] font-medium tracking-wider uppercase'>
+    <SidebarGroup className='px-2 py-0.5 group-data-[collapsible=icon]:px-1.5'>
+      <SidebarGroupLabel className='text-muted-foreground px-2.5 text-[11px] font-semibold tracking-wide'>
         {title}
       </SidebarGroupLabel>
       <SidebarMenu>
@@ -114,7 +114,11 @@ export function NavGroup({ title, items }: NavGroupProps) {
  * Navigation badge component
  */
 function NavBadge({ children }: { children: ReactNode }) {
-  return <Badge className='shrink-0 px-1 py-0 text-xs'>{children}</Badge>
+  return (
+    <Badge className='bg-primary/10 text-primary h-4 shrink-0 rounded-sm px-1.5 text-[10px] font-semibold'>
+      {children}
+    </Badge>
+  )
 }
 
 /**

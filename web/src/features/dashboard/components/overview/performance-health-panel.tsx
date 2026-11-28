@@ -163,7 +163,7 @@ function MetricCell(props: {
   const Icon = props.icon
 
   return (
-    <div className='bg-muted flex flex-col gap-1 rounded-md px-3 py-2.5'>
+    <div className='bg-muted flex flex-col gap-0.5 rounded-md px-3 py-2'>
       <span className='text-muted-foreground flex items-center gap-1 text-xs leading-4'>
         <Icon className='size-3 shrink-0' aria-hidden='true' />
         <span className='truncate'>{props.label}</span>

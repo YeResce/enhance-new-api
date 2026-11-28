@@ -20,7 +20,10 @@ import type { ComponentProps, ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 
-export interface ArcoCardProps extends Omit<ComponentProps<'section'>, 'title'> {
+export interface ArcoCardProps extends Omit<
+  ComponentProps<'section'>,
+  'title'
+> {
   /** Card heading. Rendered as `<h3>` so panels stay in the page outline. */
   title?: ReactNode
   /** Secondary line under the title. */
@@ -70,8 +73,8 @@ export function ArcoCard(props: ArcoCardProps) {
       {hasHeader && (
         <header
           className={cn(
-            'flex shrink-0 items-center gap-2 border-b px-4',
-            size === 'sm' ? 'h-10' : 'h-12',
+            'flex shrink-0 items-center gap-2 border-b px-3.5',
+            size === 'sm' ? 'h-9' : 'h-11',
             headerClassName
           )}
         >
@@ -94,7 +97,7 @@ export function ArcoCard(props: ArcoCardProps) {
       <div
         className={cn(
           'flex min-w-0 flex-1 flex-col',
-          !flush && (size === 'sm' ? 'p-3' : 'p-4'),
+          !flush && (size === 'sm' ? 'p-2.5' : 'p-3.5'),
           bodyClassName
         )}
       >
