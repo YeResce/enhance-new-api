@@ -530,14 +530,16 @@ func releaseSeatForRemovedMemberTx(tx *gorm.DB, runtime *TeamRuntime, seat *Team
 }
 
 // RemoveTeamMember removes a member, applies the seat release rules and
-// disables their team keys (§4.6). Owners cannot be removed; the owner
-// removing themselves must dissolve instead.
-func RemoveTeamMember(teamId int, memberId int, operatorId int) error {
+// disables their team keys (§4.6). It returns whether the seat was locked.
+// Owners cannot be removed; the owner removing themselves must dissolve
+// instead.
+func RemoveTeamMember(teamId int, memberId int, operatorId int) (bool, error) {
 	runtime, err := GetTeamRuntimeById(teamId)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var targetUserId int
+	var seatLocked bool
 	// Locate the seat outside the transaction: the in-memory single-connection
 	// test database deadlocks when the global DB is read inside an open
 	// transaction. The seat row is re-locked inside the transaction below.
@@ -559,9 +561,11 @@ func RemoveTeamMember(teamId int, memberId int, operatorId int) error {
 			if err != nil {
 				return err
 			}
-			if _, err := releaseSeatForRemovedMemberTx(tx, runtime, seat, member); err != nil {
+			locked, err := releaseSeatForRemovedMemberTx(tx, runtime, seat, member)
+			if err != nil {
 				return err
 			}
+			seatLocked = locked
 		}
 		if err := tx.Delete(member).Error; err != nil {
 			return err
@@ -575,14 +579,14 @@ func RemoveTeamMember(teamId int, memberId int, operatorId int) error {
 		})
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	if targetUserId > 0 {
 		InvalidateTeamRuntimeCache(targetUserId)
 	} else {
 		purgeTeamRuntimeCacheByTeam(teamId)
 	}
-	return nil
+	return seatLocked, nil
 }
 
 // LeaveTeam lets a member quit; owners must dissolve instead (§9.2).
@@ -597,7 +601,8 @@ func LeaveTeam(teamId int, userId int) error {
 	if member.Role == TeamRoleOwner {
 		return ErrTeamOwnerCannotLeave
 	}
-	return RemoveTeamMember(teamId, member.Id, userId)
+	_, err = RemoveTeamMember(teamId, member.Id, userId)
+	return err
 }
 
 // ExpireDueTeamSubscriptions moves subscriptions past end_time from active to

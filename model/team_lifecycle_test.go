@@ -164,7 +164,8 @@ func TestRemoveMemberSeatReleaseRules(t *testing.T) {
 	seat.CycleUsed = 100_000
 	require.NoError(t, DB.Save(seat).Error)
 
-	require.NoError(t, RemoveTeamMember(team.Id, member.Id, 1))
+	_, err = RemoveTeamMember(team.Id, member.Id, 1)
+	require.NoError(t, err)
 	released, err := GetTeamSeatById(team.Id, seat.Id)
 	require.NoError(t, err)
 	assert.Equal(t, TeamSeatStatusAvailable, released.Status, "below threshold releases immediately (§4.6)")
@@ -188,7 +189,8 @@ func TestRemoveMemberSeatReleaseRules(t *testing.T) {
 	lockedBefore, err := GetTeamSeatByMember(team.Id, heavyMember.Id)
 	require.NoError(t, err)
 
-	require.NoError(t, RemoveTeamMember(team.Id, heavyMember.Id, 1))
+	_, err = RemoveTeamMember(team.Id, heavyMember.Id, 1)
+	require.NoError(t, err)
 
 	locked, err := GetTeamSeatById(team.Id, lockedBefore.Id)
 	require.NoError(t, err)

@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -365,9 +366,18 @@ func RemoveTeamMember(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := model.RemoveTeamMember(runtime.Team.Id, memberId, runtime.Member.UserId); err != nil {
+	target, err := model.GetTeamMemberById(runtime.Team.Id, memberId)
+	if err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	locked, err := model.RemoveTeamMember(runtime.Team.Id, memberId, runtime.Member.UserId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if locked {
+		service.NotifyTeamSeatLocked(target.UserId, runtime.Team.Name, "threshold")
 	}
 	common.ApiSuccess(c, nil)
 }
