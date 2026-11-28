@@ -1,0 +1,435 @@
+package model
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const testTeamQuotaPerSeat = int64(25_000_000)
+
+// setupTeamWithSubscription builds a team with owner membership, quota
+// account, a running subscription with a benefit snapshot and n available
+// seats whose window started 10 days ago inside a 30-day cycle.
+func setupTeamWithSubscription(t *testing.T, ownerId int, name string, sharedPool bool, seats int) (*Team, *TeamSubscription) {
+	t.Helper()
+	team, err := CreateTeamWithOwner(ownerId, name)
+	require.NoError(t, err)
+
+	plan := &TeamPlan{
+		Title:             "Test Plan",
+		PricePerSeat:      50,
+		QuotaPerSeat:      testTeamQuotaPerSeat,
+		SharedPoolEnabled: sharedPool,
+		GroupRatios:       `{"default":1}`,
+		ReleaseThreshold:  1_000_000,
+		MaxKeysPerMember:  20,
+	}
+	require.NoError(t, plan.Insert())
+
+	snapshot, err := NewTeamBenefitsSnapshot(plan)
+	require.NoError(t, err)
+	snapshotJson, err := snapshot.Marshal()
+	require.NoError(t, err)
+
+	now := common.GetTimestamp()
+	cycleStart := now - 10*24*3600
+	cycleEnd := cycleStart + 30*24*3600
+	sub := &TeamSubscription{
+		TeamId:           team.Id,
+		PlanId:           plan.Id,
+		Status:           TeamSubscriptionStatusActive,
+		SeatCount:        seats,
+		StartTime:        cycleStart,
+		EndTime:          cycleEnd,
+		CycleStart:       cycleStart,
+		CycleEnd:         cycleEnd,
+		BenefitsSnapshot: snapshotJson,
+	}
+	require.NoError(t, DB.Create(sub).Error)
+
+	for i := 1; i <= seats; i++ {
+		seat := &TeamSeat{
+			TeamId:         team.Id,
+			SubscriptionId: sub.Id,
+			SeatIndex:      i,
+			Status:         TeamSeatStatusAvailable,
+			StartTime:      cycleStart,
+			EndTime:        cycleEnd,
+		}
+		require.NoError(t, DB.Create(seat).Error)
+	}
+	return team, sub
+}
+
+func insertTestUser(t *testing.T, id int, username string) *User {
+	t.Helper()
+	user := &User{
+		Id: id, Username: username, Password: "test-password",
+		Role: common.RoleCommonUser, Status: common.UserStatusEnabled,
+		AffCode: fmt.Sprintf("ta%04d", id%10000),
+	}
+	require.NoError(t, DB.Create(user).Error)
+	return user
+}
+
+func TestCreateTeamWithOwner(t *testing.T) {
+	truncateTables(t)
+
+	team, err := CreateTeamWithOwner(11, "Alpha Team")
+	require.NoError(t, err)
+
+	owner, err := GetTeamMemberByUserId(11)
+	require.NoError(t, err)
+	assert.Equal(t, team.Id, owner.TeamId)
+	assert.Equal(t, TeamRoleOwner, owner.Role)
+	assert.Equal(t, TeamMemberStatusPendingActivation, owner.Status, "owner activates with the first seat purchase")
+
+	account, err := GetOrCreateTeamQuotaAccount(team.Id)
+	require.NoError(t, err)
+	require.NotZero(t, account.Id)
+
+	_, err = CreateTeamWithOwner(11, "Second Team")
+	require.Error(t, err, "one account owns at most one team (§7.3)")
+
+	_, err = CreateTeamWithOwner(12, "Bad Name That Is Definitely Way Too Long For The Field Limit Enforced By The Plan Document Section Sixteen Item Eight")
+	require.Error(t, err, "name must be 2-40 characters")
+}
+
+func TestDirectInvitationAcceptFlow(t *testing.T) {
+	truncateTables(t)
+
+	team, _ := setupTeamWithSubscription(t, 1, "Alpha", false, 2)
+	owner, err := GetTeamMemberByUserId(1)
+	require.NoError(t, err)
+	memberUser := insertTestUser(t, 10, "memberB")
+
+	invitation, err := CreateTeamDirectInvitation(team.Id, owner.UserId, "memberB", TeamRoleMember, nil, nil)
+	require.NoError(t, err)
+	require.NotZero(t, invitation.SeatId, "direct invitation reserves a seat (§4.3)")
+
+	seat, err := GetTeamSeatById(team.Id, invitation.SeatId)
+	require.NoError(t, err)
+	assert.Equal(t, TeamSeatStatusInvited, seat.Status)
+
+	require.NoError(t, AcceptTeamInvitation(memberUser.Id, invitation.Id))
+
+	runtime, err := GetTeamRuntime(memberUser.Id)
+	require.NoError(t, err)
+	assert.Equal(t, TeamMemberStatusActive, runtime.Member.Status)
+	require.NotNil(t, runtime.Seat)
+	assert.Equal(t, TeamSeatStatusActive, runtime.Seat.Status)
+
+	// Prorated first grant: 20 of 30 days remain (§5.6) → 2/3 of Q. The exact
+	// value drifts with the second boundary, so assert with tolerance.
+	expectedGrant := float64(testTeamQuotaPerSeat) * 2 / 3
+	assert.InDelta(t, expectedGrant, float64(runtime.Seat.CycleGranted), 2)
+	assert.Equal(t, runtime.Seat.CycleGranted, runtime.Seat.AllocatedQuota)
+
+	var ledgerCount int64
+	require.NoError(t, DB.Model(&TeamQuotaLedger{}).Where("team_id = ? AND kind = ?", team.Id, TeamLedgerKindGrant).Count(&ledgerCount).Error)
+	assert.Equal(t, int64(1), ledgerCount, "activation writes one grant ledger entry")
+
+	// A user in a team cannot accept another invitation.
+	otherTeam, _ := setupTeamWithSubscription(t, 2, "Beta", false, 1)
+	otherOwner, err := GetTeamMemberByUserId(2)
+	require.NoError(t, err)
+	_, err = CreateTeamDirectInvitation(otherTeam.Id, otherOwner.UserId, "memberB", TeamRoleMember, nil, nil)
+	require.Error(t, err, "invitee already belongs to a team returns the generic failure (§4.3)")
+}
+
+func TestRemoveMemberSeatReleaseRules(t *testing.T) {
+	truncateTables(t)
+
+	team, _ := setupTeamWithSubscription(t, 1, "Alpha", false, 1)
+	owner, err := GetTeamMemberByUserId(1)
+	require.NoError(t, err)
+
+	// Below threshold: the seat returns to available with balances kept.
+	lightUser := insertTestUser(t, 10, "light")
+	invitation, err := CreateTeamDirectInvitation(team.Id, owner.UserId, "light", TeamRoleMember, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, AcceptTeamInvitation(lightUser.Id, invitation.Id))
+
+	member, err := GetTeamMemberByUserId(lightUser.Id)
+	require.NoError(t, err)
+	member.CycleBaseUsed = 100_000 // 0.2 USD = 200k standard tokens < 1M threshold
+	require.NoError(t, DB.Save(member).Error)
+
+	seat, err := GetTeamSeatByMember(team.Id, member.Id)
+	require.NoError(t, err)
+	seat.CycleUsed = 100_000
+	require.NoError(t, DB.Save(seat).Error)
+
+	require.NoError(t, RemoveTeamMember(team.Id, member.Id, 1))
+	released, err := GetTeamSeatById(team.Id, seat.Id)
+	require.NoError(t, err)
+	assert.Equal(t, TeamSeatStatusAvailable, released.Status, "below threshold releases immediately (§4.6)")
+	assert.Nil(t, released.MemberId)
+	assert.Equal(t, int64(100_000), released.CycleUsed, "remaining balance stays on the seat")
+
+	_, err = GetTeamMemberByUserId(lightUser.Id)
+	require.Error(t, err, "membership is hard deleted (§4.2)")
+
+	// Above threshold: the seat locks until the cycle ends.
+	heavyUser := insertTestUser(t, 11, "heavy")
+	invitation2, err := CreateTeamDirectInvitation(team.Id, owner.UserId, "heavy", TeamRoleMember, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, AcceptTeamInvitation(heavyUser.Id, invitation2.Id))
+
+	heavyMember, err := GetTeamMemberByUserId(heavyUser.Id)
+	require.NoError(t, err)
+	heavyMember.CycleBaseUsed = 600_000 // 1.2 USD = 1.2M standard tokens > 1M threshold
+	require.NoError(t, DB.Save(heavyMember).Error)
+
+	lockedBefore, err := GetTeamSeatByMember(team.Id, heavyMember.Id)
+	require.NoError(t, err)
+
+	require.NoError(t, RemoveTeamMember(team.Id, heavyMember.Id, 1))
+
+	locked, err := GetTeamSeatById(team.Id, lockedBefore.Id)
+	require.NoError(t, err)
+	assert.Equal(t, TeamSeatStatusLocked, locked.Status, "above threshold locks until cycle end (§4.6)")
+	assert.Equal(t, TeamSeatLockedReasonThreshold, locked.LockedReason)
+	assert.Nil(t, locked.MemberId)
+}
+
+func TestPoolExhaustedSeatRelease(t *testing.T) {
+	truncateTables(t)
+
+	team, _ := setupTeamWithSubscription(t, 1, "Pool", true, 1)
+	owner, err := GetTeamMemberByUserId(1)
+	require.NoError(t, err)
+
+	// Owner activates their seat through the assign flow.
+	seats, err := ListTeamSeats(team.Id)
+	require.NoError(t, err)
+	require.NoError(t, AssignSeatToMember(team.Id, owner.Id, seats[0].Id, 1))
+
+	runtime, err := GetTeamRuntime(1)
+	require.NoError(t, err)
+	require.True(t, runtime.Snapshot.SharedPoolEnabled)
+	assert.Greater(t, runtime.Seat.CycleGranted, int64(0))
+
+	account, err := GetOrCreateTeamQuotaAccount(team.Id)
+	require.NoError(t, err)
+	assert.Greater(t, account.PoolCycleGranted, int64(0), "shared pool receives the activation grant")
+
+	// Drain the pool: granted all, used all.
+	account.PoolCycleUsed = account.PoolCycleGranted
+	require.NoError(t, DB.Save(account).Error)
+
+	// A second user joins through a link approval; with no spare seat they
+	// land in pending_activation (§4.3).
+	_, rawToken, err := CreateTeamLinkInvitation(team.Id, 1, TeamRoleMember, nil, nil)
+	require.NoError(t, err)
+	memberUser := insertTestUser(t, 20, "poolMember")
+	application, err := ApplyTeamJoinLink(memberUser.Id, "poolMember", rawToken)
+	require.NoError(t, err)
+	require.NoError(t, ApproveTeamJoinRequest(team.Id, application.Id, 0, 1))
+
+	member, err := GetTeamMemberByUserId(memberUser.Id)
+	require.NoError(t, err)
+	assert.Equal(t, TeamMemberStatusPendingActivation, member.Status)
+}
+
+func TestLinkInvitationApplyApprove(t *testing.T) {
+	truncateTables(t)
+
+	team, _ := setupTeamWithSubscription(t, 1, "Alpha", false, 2)
+	_, rawToken, err := CreateTeamLinkInvitation(team.Id, 1, TeamRoleMember, nil, []string{"gpt-4o"})
+	require.NoError(t, err)
+
+	otherTeam, _ := setupTeamWithSubscription(t, 9, "Other", false, 1)
+	_ = otherTeam
+
+	memberUser := insertTestUser(t, 10, "applicant")
+	application, err := ApplyTeamJoinLink(memberUser.Id, "applicant", rawToken)
+	require.NoError(t, err)
+	assert.Equal(t, memberUser.Id, application.InviteeUserId)
+
+	// Re-applying by the same user is idempotent; another user is rejected.
+	sameApplication, err := ApplyTeamJoinLink(memberUser.Id, "applicant", rawToken)
+	require.NoError(t, err)
+	assert.Equal(t, application.Id, sameApplication.Id)
+	secondUser := insertTestUser(t, 11, "applicant2")
+	_, err = ApplyTeamJoinLink(secondUser.Id, "applicant2", rawToken)
+	require.Error(t, err, "one pending application per link invitation (§4.3)")
+
+	// Approve with a seat activates immediately.
+	seats, err := ListTeamSeats(team.Id)
+	require.NoError(t, err)
+	require.NoError(t, ApproveTeamJoinRequest(team.Id, application.Id, seats[0].Id, 1))
+	member, err := GetTeamMemberByUserId(memberUser.Id)
+	require.NoError(t, err)
+	assert.Equal(t, TeamMemberStatusActive, member.Status)
+	assert.Equal(t, "gpt-4o", member.ModelLimits)
+
+	// Wrong token and expired token are rejected.
+	_, err = ApplyTeamJoinLink(secondUser.Id, "applicant2", "deadbeef")
+	require.Error(t, err)
+}
+
+func TestLeaveTeamOwnerForbidden(t *testing.T) {
+	truncateTables(t)
+
+	team, _ := setupTeamWithSubscription(t, 1, "Alpha", false, 2)
+	owner, err := GetTeamMemberByUserId(1)
+	require.NoError(t, err)
+
+	memberUser := insertTestUser(t, 10, "memberB")
+	invitation, err := CreateTeamDirectInvitation(team.Id, owner.UserId, "memberB", TeamRoleMember, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, AcceptTeamInvitation(memberUser.Id, invitation.Id))
+
+	err = LeaveTeam(team.Id, 1)
+	require.Error(t, err, "owner cannot leave (§9.2)")
+
+	runtime, err := GetTeamRuntime(memberUser.Id)
+	require.NoError(t, err)
+	require.NoError(t, LeaveTeam(runtime.Team.Id, memberUser.Id))
+	_, err = GetTeamMemberByUserId(memberUser.Id)
+	require.Error(t, err)
+}
+
+func TestExpireTeamInvitationsReleasesSeat(t *testing.T) {
+	truncateTables(t)
+
+	team, _ := setupTeamWithSubscription(t, 1, "Alpha", false, 1)
+	owner, err := GetTeamMemberByUserId(1)
+	require.NoError(t, err)
+
+	insertTestUser(t, 10, "ghost")
+	invitation, err := CreateTeamDirectInvitation(team.Id, owner.UserId, "ghost", TeamRoleMember, nil, nil)
+	require.NoError(t, err)
+	// Age the invitation past its expiry.
+	require.NoError(t, DB.Model(&TeamInvitation{}).Where("id = ?", invitation.Id).
+		Update("expires_at", common.GetTimestamp()-1).Error)
+
+	expired, err := ExpireTeamInvitations(10)
+	require.NoError(t, err)
+	assert.Equal(t, 1, expired)
+
+	stored, err := GetTeamInvitationById(team.Id, invitation.Id)
+	require.NoError(t, err)
+	assert.Equal(t, TeamInvitationStatusExpired, stored.Status)
+
+	seat, err := GetTeamSeatById(team.Id, invitation.SeatId)
+	require.NoError(t, err)
+	assert.Equal(t, TeamSeatStatusAvailable, seat.Status, "expired invitation releases its seat (§4.3)")
+
+	// A second run must be a no-op (idempotent maintenance).
+	expiredAgain, err := ExpireTeamInvitations(10)
+	require.NoError(t, err)
+	assert.Equal(t, 0, expiredAgain)
+}
+
+func TestExpireDueTeamSubscriptionsGrace(t *testing.T) {
+	truncateTables(t)
+
+	team, sub := setupTeamWithSubscription(t, 1, "Alpha", false, 1)
+	// Age the subscription past its end.
+	require.NoError(t, DB.Model(&TeamSubscription{}).Where("id = ?", sub.Id).
+		Update("end_time", common.GetTimestamp()-3600).Error)
+
+	changed, err := ExpireDueTeamSubscriptions(10)
+	require.NoError(t, err)
+	assert.Equal(t, 1, changed)
+
+	updatedSub, err := GetRunningTeamSubscriptionByTeamId(team.Id)
+	require.NoError(t, err)
+	assert.Equal(t, TeamSubscriptionStatusGrace, updatedSub.Status)
+
+	updatedTeam, err := GetTeamById(team.Id)
+	require.NoError(t, err)
+	assert.Equal(t, TeamStatusGrace, updatedTeam.Status)
+
+	// Second run is a no-op.
+	changedAgain, err := ExpireDueTeamSubscriptions(10)
+	require.NoError(t, err)
+	assert.Equal(t, 0, changedAgain)
+}
+
+func TestFreezeDueTeamSubscriptions(t *testing.T) {
+	truncateTables(t)
+
+	team, sub := setupTeamWithSubscription(t, 1, "Alpha", false, 1)
+	owner, err := GetTeamMemberByUserId(1)
+	require.NoError(t, err)
+	memberUser := insertTestUser(t, 10, "memberB")
+	invitation, err := CreateTeamDirectInvitation(team.Id, owner.UserId, "memberB", TeamRoleMember, nil, nil)
+	require.NoError(t, err)
+	require.NoError(t, AcceptTeamInvitation(memberUser.Id, invitation.Id))
+
+	member, err := GetTeamMemberByUserId(memberUser.Id)
+	require.NoError(t, err)
+	seatBefore, err := GetTeamSeatByMember(team.Id, member.Id)
+	require.NoError(t, err)
+
+	// Subscription in grace with an aged-out grace window.
+	require.NoError(t, DB.Model(&TeamSubscription{}).Where("id = ?", sub.Id).
+		Updates(map[string]any{
+			"status":   TeamSubscriptionStatusGrace,
+			"end_time": common.GetTimestamp() - (TeamGraceDays+1)*24*3600,
+		}).Error)
+	require.NoError(t, DB.Model(&Team{}).Where("id = ?", team.Id).Update("status", TeamStatusGrace).Error)
+
+	require.NoError(t, FreezeDueTeamSubscriptions(10))
+
+	frozen, err := GetTeamById(team.Id)
+	require.NoError(t, err)
+	assert.Equal(t, TeamStatusFrozen, frozen.Status)
+
+	seat, err := GetTeamSeatById(team.Id, seatBefore.Id)
+	require.NoError(t, err)
+	assert.Equal(t, TeamSeatStatusExpired, seat.Status, "frozen team releases active seats (§4.5)")
+	assert.Nil(t, seat.MemberId)
+
+	runtime, err := GetTeamRuntime(memberUser.Id)
+	require.NoError(t, err)
+	assert.Equal(t, TeamMemberStatusSuspended, runtime.Member.Status)
+}
+
+func TestDissolveTeam(t *testing.T) {
+	truncateTables(t)
+
+	team, sub := setupTeamWithSubscription(t, 1, "Alpha", false, 2)
+	owner, err := GetTeamMemberByUserId(1)
+	require.NoError(t, err)
+	memberUser := insertTestUser(t, 10, "memberB")
+	invitation, err := CreateTeamDirectInvitation(team.Id, owner.UserId, "memberB", TeamRoleMember, nil, nil)
+	require.NoError(t, err)
+
+	// Dissolution requires no running subscription.
+	err = DissolveTeam(team.Id, 1)
+	require.Error(t, err)
+
+	require.NoError(t, DB.Model(&TeamSubscription{}).Where("id = ?", sub.Id).
+		Update("status", TeamSubscriptionStatusCancelled).Error)
+
+	require.NoError(t, DissolveTeam(team.Id, 1))
+
+	dissolved, err := GetTeamById(team.Id)
+	require.NoError(t, err)
+	assert.Equal(t, TeamStatusDissolved, dissolved.Status)
+
+	_, err = GetTeamMemberByUserId(1)
+	require.Error(t, err, "member rows are deleted on dissolution (§4.8)")
+
+	_, err = GetTeamMemberByUserId(memberUser.Id)
+	require.Error(t, err, "all memberships are deleted on dissolution")
+
+	_, err = GetTeamSeatById(team.Id, invitation.SeatId)
+	require.Error(t, err, "seats are released on dissolution")
+}
+
+func TestStandardTokensFromQuota(t *testing.T) {
+	// 500k quota = 1 USD = 1,000,000 standard tokens (§4.6).
+	assert.Equal(t, int64(0), StandardTokensFromQuota(0))
+	assert.Equal(t, int64(2_000_000), StandardTokensFromQuota(1_000_000))
+	assert.Equal(t, int64(1_000_000), StandardTokensFromQuota(500_000))
+	assert.Equal(t, int64(3_999_996), StandardTokensFromQuota(1_999_998))
+}

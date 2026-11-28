@@ -162,7 +162,7 @@ func ListPendingJoinRequests(teamId int, startIdx int, num int) ([]*TeamInvitati
 }
 
 // ExpireTeamInvitations marks stale pending invitations as expired and
-// returns the affected rows so the caller can release their seats.
+// releases the seats they reserved (§4.3: 过期后席位回到 available).
 func ExpireTeamInvitations(limit int) (int, error) {
 	if limit <= 0 {
 		limit = 300
@@ -172,5 +172,34 @@ func ExpireTeamInvitations(limit int) (int, error) {
 		Where("status = ? AND expires_at > 0 AND expires_at < ?", TeamInvitationStatusPending, now).
 		Limit(limit).
 		Updates(map[string]any{"status": TeamInvitationStatusExpired, "responded_at": now})
-	return int(res.RowsAffected), res.Error
+	expired := int(res.RowsAffected)
+	if expired == 0 || res.Error != nil {
+		return expired, res.Error
+	}
+	var invitations []*TeamInvitation
+	if err := DB.Where("status = ? AND seat_id > 0", TeamInvitationStatusExpired).
+		Order("id").Limit(limit).Find(&invitations).Error; err != nil {
+		return expired, err
+	}
+	for _, invitation := range invitations {
+		err := DB.Transaction(func(tx *gorm.DB) error {
+			seat, seatErr := GetTeamSeatForUpdate(tx, invitation.TeamId, invitation.SeatId)
+			if seatErr != nil {
+				if errors.Is(seatErr, ErrTeamSeatNotFound) {
+					return nil
+				}
+				return seatErr
+			}
+			if seat.Status != TeamSeatStatusInvited || seat.InvitationId != invitation.Id {
+				return nil
+			}
+			seat.Status = TeamSeatStatusAvailable
+			seat.InvitationId = 0
+			return tx.Save(seat).Error
+		})
+		if err != nil {
+			return expired, err
+		}
+	}
+	return expired, nil
 }
