@@ -137,6 +137,7 @@ func main() {
 	if !common.RedisEnabled {
 		// With Redis every node shares the plan cache.
 		service.RegisterSyncTopic(model.SyncTopicSubscriptionPlans, func(context.Context) error { return model.PurgeSubscriptionPlanCache() })
+		service.RegisterSyncTopic(model.SyncTopicTeamPlans, func(context.Context) error { return model.PurgeTeamPlanCache() })
 	}
 	service.StartNodeSync()
 
