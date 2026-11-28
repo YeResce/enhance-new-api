@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
@@ -630,6 +631,19 @@ func TokenAuth() func(c *gin.Context) {
 
 		userCache.WriteContext(c)
 
+		// 团队密钥：加载团队运行时并写入计费上下文（§8.2）。团队请求的分组、
+		// 模型范围与倍率都来自套餐快照，与用户分组体系完全隔离。
+		if token.TeamId > 0 {
+			if !setupTeamBillingContext(c, token) {
+				return
+			}
+			if err := SetupContextForToken(c, token, parts...); err != nil {
+				return
+			}
+			c.Next()
+			return
+		}
+
 		userGroup := userCache.Group
 		tokenGroup := token.Group
 		if tokenGroup != "" {
@@ -655,6 +669,69 @@ func TokenAuth() func(c *gin.Context) {
 		}
 		c.Next()
 	}
+}
+
+// setupTeamBillingContext loads the team runtime for a token bound to a team,
+// validates the team/subscription/member state, and writes the billing
+// context keys the relay chain consumes (§8.2). It returns false after
+// aborting the request with a translatable error.
+func setupTeamBillingContext(c *gin.Context, token *model.Token) bool {
+	runtime, err := model.GetTeamRuntime(token.UserId)
+	if err != nil {
+		// 成员已被移除或尚未加入任何团队：密钥立即失效。
+		abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgTeamMembershipRevoked))
+		return false
+	}
+	if runtime.Team == nil || !runtime.Team.CanUseKeys() {
+		abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgTeamUnavailable))
+		return false
+	}
+	if runtime.Subscription == nil || runtime.Subscription.Status != model.TeamSubscriptionStatusActive {
+		abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgTeamUnavailable))
+		return false
+	}
+	if runtime.Member == nil || !runtime.Member.CanCall() {
+		abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgTeamUnavailable))
+		return false
+	}
+	if runtime.Seat == nil || runtime.Seat.Status != model.TeamSeatStatusActive {
+		abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgTeamUnavailable))
+		return false
+	}
+	if runtime.Snapshot == nil {
+		abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgTeamUnavailable))
+		return false
+	}
+	// 团队 key 的分组必须在套餐已配置分组内（§6.2：请求时拒绝）。
+	tokenGroup := token.Group
+	if tokenGroup == "" {
+		abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgTeamGroupUnavailable, map[string]any{"Group": ""}))
+		return false
+	}
+	if _, ok := runtime.Snapshot.GroupRatios[tokenGroup]; !ok {
+		abortWithOpenAiMessage(c, http.StatusForbidden,
+			i18n.T(c, i18n.MsgTeamGroupUnavailable, map[string]any{"Group": tokenGroup}))
+		return false
+	}
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, tokenGroup)
+
+	// 模型范围（套餐白名单 ∩ 成员范围）由 distributor 在 TokenPlanInfo 上
+	// 校验；token 自身限制仍走原有 token_model_limit 通道。
+	planInfo := &relaycommon.TeamPlanInfo{
+		PlanId:            runtime.Snapshot.PlanId,
+		PlanTitle:         runtime.Snapshot.PlanTitle,
+		SharedPool:        runtime.Snapshot.SharedPoolEnabled,
+		GroupRatios:       runtime.Snapshot.GroupRatios,
+		ModelRatios:       runtime.Snapshot.ModelRatios,
+		AllowedModels:     runtime.Snapshot.AllowedModels,
+		MemberModelLimits: runtime.Member.ModelLimits,
+	}
+
+	common.SetContextKey(c, constant.ContextKeyTeamId, runtime.Team.Id)
+	common.SetContextKey(c, constant.ContextKeyTeamMemberId, runtime.Member.Id)
+	common.SetContextKey(c, constant.ContextKeyTeamSeatId, runtime.Seat.Id)
+	common.SetContextKey(c, constant.ContextKeyTeamPlanInfo, planInfo)
+	return true
 }
 
 func applyWebSocketSubprotocolAuthorization(header http.Header) bool {

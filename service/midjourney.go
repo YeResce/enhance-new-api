@@ -50,6 +50,9 @@ func PrepareMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.
 	if relayInfo.BillingSource == BillingSourceSubscription {
 		return false, errors.New("legacy Midjourney billing does not support subscriptions")
 	}
+	if relayInfo.TeamId > 0 {
+		return false, errors.New("legacy Midjourney billing does not support team keys")
+	}
 
 	task.Quota = quota
 	task.BillingChannelId = task.ChannelId

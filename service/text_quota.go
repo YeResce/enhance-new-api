@@ -467,6 +467,14 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		logger.LogError(ctx, common.LogText("error settling billing: %s", err.Error()))
 	}
 
+	// 团队请求把最终 token 数写入 team_usage_records（§4.10 按请求视图）。
+	if relayInfo.BillingSource == BillingSourceTeam {
+		if err := model.UpdateTeamUsageRecordTokens(relayInfo.RequestId,
+			summary.PromptTokens, summary.CompletionTokens, summary.TotalTokens); err != nil {
+			logger.LogWarn(ctx, common.LogText("failed to update team usage tokens for request %s: %s", relayInfo.RequestId, err.Error()))
+		}
+	}
+
 	logModel := summary.ModelName
 	if strings.HasPrefix(logModel, "gpt-4-gizmo") {
 		logModel = "gpt-4-gizmo-*"

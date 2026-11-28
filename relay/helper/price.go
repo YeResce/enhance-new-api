@@ -40,6 +40,26 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) hostty
 		GroupSpecialRatio: -1,
 	}
 
+	// 团队请求使用套餐快照中的绝对倍率（§6.2）：模型专属倍率优先于分组
+	// 倍率，不使用用户分组倍率，也不允许 auto_group 改道。
+	if relayInfo.TeamId > 0 && relayInfo.TeamPlanInfo != nil {
+		group := relayInfo.TokenGroup
+		if group == "" {
+			group = relayInfo.UsingGroup
+		}
+		relayInfo.UsingGroup = group
+		if ratio, ok := relayInfo.TeamPlanInfo.ModelRatios[relayInfo.GetBillingModelName()]; ok {
+			groupRatioInfo.GroupRatio = ratio
+			return groupRatioInfo
+		}
+		if ratio, ok := relayInfo.TeamPlanInfo.GroupRatios[group]; ok {
+			groupRatioInfo.GroupRatio = ratio
+			return groupRatioInfo
+		}
+		// 分组在 TokenAuth 已校验；缺失说明快照在请求中途被更换，按 1 计。
+		return groupRatioInfo
+	}
+
 	// check auto group
 	autoGroup, exists := ctx.Get("auto_group")
 	if exists {

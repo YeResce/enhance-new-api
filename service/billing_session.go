@@ -76,9 +76,12 @@ func (s *BillingSession) Settle(actualQuota int) error {
 				s.relayInfo.UserId, s.relayInfo.TokenId, delta, tokenErr.Error()))
 		}
 	}
-	// 3) 更新 relayInfo 上的订阅 PostDelta（用于日志）
+	// 3) 更新 relayInfo 上的订阅/团队 PostDelta（用于日志）
 	if s.funding.Source() == BillingSourceSubscription {
 		s.relayInfo.SubscriptionPostDelta += int64(delta)
+	}
+	if s.funding.Source() == BillingSourceTeam {
+		s.relayInfo.TeamPostDelta += int64(delta)
 	}
 	s.settled = true
 	return tokenErr
@@ -145,6 +148,10 @@ func (s *BillingSession) needsRefundLocked() bool {
 	}
 	// 订阅可能在 tokenConsumed=0 时仍预扣了额度
 	if sub, ok := s.funding.(*SubscriptionFunding); ok && sub.preConsumed > 0 {
+		return true
+	}
+	// 团队密钥不限额度，tokenConsumed 可能为 0，但团队桶已预扣
+	if tf, ok := s.funding.(*TeamFunding); ok && tf.consumed > 0 {
 		return true
 	}
 	return false
@@ -250,6 +257,12 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		if strings.Contains(errMsg, "no active subscription") || strings.Contains(errMsg, "subscription quota insufficient") {
 			return types.NewErrorWithStatusCode(errors.New(i18n.T(c, i18n.MsgQuotaSubscriptionInsufficient, map[string]any{"Error": errMsg})), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 		}
+		if errors.Is(err, model.ErrTeamQuotaInsufficient) {
+			return types.NewErrorWithStatusCode(
+				errors.New(i18n.T(c, i18n.MsgQuotaTeamInsufficient)),
+				types.ErrorCodeInsufficientUserQuota, http.StatusForbidden,
+				types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+		}
 		return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
 	}
 
@@ -295,6 +308,20 @@ func (s *BillingSession) reserveFunding(delta int, requireAvailableQuota bool) e
 			)
 		}
 		return nil
+	case *TeamFunding:
+		// 发送前补扣走结算通道：按差额调整记录的桶拆分，团队桶不足时
+		// 吸收可扣部分，团队额度不为负（§5.5 item 5）。
+		if _, err := model.SettleTeamQuotaDelta(funding.requestId, int64(delta)); err != nil {
+			return types.NewErrorWithStatusCode(
+				errors.New(i18n.Translate(s.lang, i18n.MsgQuotaTeamInsufficient)),
+				types.ErrorCodeInsufficientUserQuota,
+				http.StatusForbidden,
+				types.ErrOptionWithSkipRetry(),
+				types.ErrOptionWithNoRecordErrorLog(),
+			)
+		}
+		funding.consumed += int64(delta)
+		return nil
 	default:
 		return types.NewError(fmt.Errorf("unsupported funding source: %s", s.funding.Source()), types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
 	}
@@ -311,6 +338,15 @@ func (s *BillingSession) rollbackFundingReserve(delta int) {
 	case *SubscriptionFunding:
 		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, -int64(delta)); err != nil {
 			common.SysLog(common.LogText("error rolling back subscription funding reserve: %s", err.Error()))
+		}
+	case *TeamFunding:
+		if _, err := model.SettleTeamQuotaDelta(funding.requestId, -int64(delta)); err != nil {
+			common.SysLog(common.LogText("error rolling back team funding reserve: %s", err.Error()))
+		} else {
+			funding.consumed -= int64(delta)
+			if funding.consumed < 0 {
+				funding.consumed = 0
+			}
 		}
 	}
 }
@@ -379,6 +415,20 @@ func (s *BillingSession) syncRelayInfo() {
 		info.SubscriptionId = 0
 		info.SubscriptionPreConsumed = 0
 	}
+
+	if tf, ok := s.funding.(*TeamFunding); ok {
+		info.TeamBaseQuota = tf.BaseQuota
+		info.TeamAddonQuota = tf.AddonQuota
+		info.TeamRemainAfter = tf.RemainAfter
+		info.TeamPostDelta = 0
+		if info.TeamPlanInfo != nil {
+			info.TeamPlanInfo.SharedPool = tf.SharedPool
+		}
+	} else {
+		info.TeamBaseQuota = 0
+		info.TeamAddonQuota = 0
+		info.TeamRemainAfter = 0
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -389,6 +439,31 @@ func (s *BillingSession) syncRelayInfo() {
 func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preConsumedQuota int) (*BillingSession, *types.NewAPIError) {
 	if relayInfo == nil {
 		return nil, types.NewError(fmt.Errorf("relayInfo is nil"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+	}
+
+	// 团队密钥只走团队额度（§8.1）：绕过计费偏好与个人钱包/订阅回退。
+	if relayInfo.TeamId > 0 {
+		teamConsume := preConsumedQuota
+		if teamConsume <= 0 {
+			teamConsume = 1
+		}
+		session := &BillingSession{
+			relayInfo: relayInfo,
+			lang:      i18n.StatedLang(c),
+			funding: &TeamFunding{
+				requestId: relayInfo.RequestId,
+				teamId:    relayInfo.TeamId,
+				memberId:  relayInfo.TeamMemberId,
+				seatId:    relayInfo.TeamSeatId,
+				tokenId:   relayInfo.TokenId,
+				modelName: relayInfo.GetBillingModelName(),
+				group:     relayInfo.TokenGroup,
+			},
+		}
+		if apiErr := session.preConsume(c, teamConsume); apiErr != nil {
+			return nil, apiErr
+		}
+		return session, nil
 	}
 
 	pref := common.NormalizeBillingPreference(relayInfo.UserSetting.BillingPreference)

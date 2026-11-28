@@ -157,13 +157,27 @@ type RelayInfo struct {
 	// SubscriptionAmountTotal / SubscriptionAmountUsedAfterPreConsume are used to compute remaining in logs.
 	SubscriptionAmountTotal               int64
 	SubscriptionAmountUsedAfterPreConsume int64
-	IsClaudeBetaQuery                     bool // /v1/messages?beta=true
-	IsChannelTest                         bool // channel test request
-	RetryIndex                            int
-	LastError                             *types.NewAPIError
-	RuntimeHeadersOverride                map[string]any
-	UseRuntimeHeadersOverride             bool
-	ParamOverrideAudit                    []string
+	// Team billing fields (BillingSource == "team", §8): TeamId > 0 routes the
+	// request to the team quota engine, isolated from wallet/subscription.
+	TeamId       int
+	TeamMemberId int
+	TeamSeatId   int
+	// TeamPlanInfo carries the frozen plan snapshot the relay needs: absolute
+	// group ratios, model ratios and the model whitelist (§6.2, §6.3).
+	TeamPlanInfo *TeamPlanInfo
+	// TeamBaseQuota / TeamAddonQuota mirror the settled base/addon split for
+	// logs; TeamPostDelta accumulates settlement deltas.
+	TeamBaseQuota             int64
+	TeamAddonQuota            int64
+	TeamRemainAfter           int64
+	TeamPostDelta             int64
+	IsClaudeBetaQuery         bool // /v1/messages?beta=true
+	IsChannelTest             bool // channel test request
+	RetryIndex                int
+	LastError                 *types.NewAPIError
+	RuntimeHeadersOverride    map[string]any
+	UseRuntimeHeadersOverride bool
+	ParamOverrideAudit        []string
 	// RequestPluginSteps is the audit of the request plugin runs, every
 	// stage and attempt in order.
 	RequestPluginSteps []RequestPluginStep
@@ -683,6 +697,14 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 	userSetting, ok := common.GetContextKeyType[dto.UserSetting](c, constant.ContextKeyUserSetting)
 	if ok {
 		info.UserSetting = userSetting
+	}
+
+	// Team context keys are set by TokenAuth for tokens bound to a team (§8.2).
+	info.TeamId = common.GetContextKeyInt(c, constant.ContextKeyTeamId)
+	info.TeamMemberId = common.GetContextKeyInt(c, constant.ContextKeyTeamMemberId)
+	info.TeamSeatId = common.GetContextKeyInt(c, constant.ContextKeyTeamSeatId)
+	if teamPlan, ok := common.GetContextKeyType[*TeamPlanInfo](c, constant.ContextKeyTeamPlanInfo); ok {
+		info.TeamPlanInfo = teamPlan
 	}
 
 	return info

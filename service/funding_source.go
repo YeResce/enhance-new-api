@@ -128,6 +128,81 @@ func (s *SubscriptionFunding) Refund() error {
 	})
 }
 
+// ---------------------------------------------------------------------------
+// TeamFunding — 团队额度资金来源实现（TEAM_SUBSCRIPTION_PLAN.md §8.1）
+// ---------------------------------------------------------------------------
+
+// TeamFunding bills a team request from the team's base/add-on buckets via
+// the request-idempotent team quota engine. Team keys never touch the
+// personal wallet or personal subscription (§5.6 item 6).
+type TeamFunding struct {
+	requestId string
+	teamId    int
+	memberId  int
+	seatId    int
+	tokenId   int
+	modelName string
+	group     string
+
+	// 累计预扣（含发送前补扣）；Refund 按 request_id 幂等全额回退。
+	consumed int64
+	// 以下字段在 PreConsume/Settle 成功后填充，供 RelayInfo 同步使用。
+	SharedPool  bool
+	RemainAfter int64
+	BaseQuota   int64
+	AddonQuota  int64
+	PlanId      int
+	PlanTitle   string
+}
+
+func (t *TeamFunding) Source() string { return BillingSourceTeam }
+
+func (t *TeamFunding) PreConsume(amount int) error {
+	if amount <= 0 {
+		amount = 1
+	}
+	res, err := model.PreConsumeTeamQuota(t.requestId, t.teamId, t.memberId, t.seatId, t.tokenId, t.modelName, t.group, int64(amount))
+	if err != nil {
+		return err
+	}
+	t.consumed = int64(amount)
+	t.SharedPool = res.SharedPool
+	t.RemainAfter = res.RemainAfter
+	t.PlanId = res.PlanId
+	t.PlanTitle = res.PlanTitle
+	return nil
+}
+
+// Settle adjusts the recorded split by delta (positive bills more, negative
+// refunds the overcharge). Settlement absorbs a shortfall up to the remaining
+// team buckets; the team never goes negative (§5.6 item 5).
+func (t *TeamFunding) Settle(delta int) error {
+	if delta == 0 {
+		return nil
+	}
+	res, err := model.SettleTeamQuotaDelta(t.requestId, int64(delta))
+	if err != nil {
+		return err
+	}
+	t.consumed += int64(delta)
+	if t.consumed < 0 {
+		t.consumed = 0
+	}
+	t.RemainAfter = res.RemainAfter
+	t.BaseQuota = res.BaseQuota
+	t.AddonQuota = res.AddonQuota
+	return nil
+}
+
+func (t *TeamFunding) Refund() error {
+	if t.consumed <= 0 {
+		return nil
+	}
+	return refundWithRetry(func() error {
+		return model.RefundTeamQuota(t.requestId)
+	})
+}
+
 // refundWithRetry 尝试多次执行退款操作以提高成功率，只能用于基于事务的退款函数！！！！！！
 // try to refund with retries, only for refund functions based on transactions!!!
 func refundWithRetry(fn func() error) error {

@@ -246,6 +246,35 @@ func appendBillingInfo(relayInfo *relaycommon.RelayInfo, other *model.LogOther) 
 		// Wallet quota is not deducted when billed from subscription.
 		other.SetPublic("wallet_quota_deducted", 0)
 	}
+	if relayInfo.BillingSource == BillingSourceTeam {
+		// 团队日志字段（§8.4）：不含请求内容与个人敏感信息。
+		if relayInfo.TeamId != 0 {
+			other.SetPublic("team_id", relayInfo.TeamId)
+		}
+		if relayInfo.TeamMemberId != 0 {
+			other.SetPublic("team_member_id", relayInfo.TeamMemberId)
+		}
+		if relayInfo.TeamSeatId != 0 {
+			other.SetPublic("team_seat_id", relayInfo.TeamSeatId)
+		}
+		if relayInfo.TeamPlanInfo != nil && relayInfo.TeamPlanInfo.PlanId != 0 {
+			other.SetPublic("team_plan_id", relayInfo.TeamPlanInfo.PlanId)
+			if relayInfo.TeamPlanInfo.PlanTitle != "" {
+				other.SetPublic("team_plan_title", relayInfo.TeamPlanInfo.PlanTitle)
+			}
+		}
+		if relayInfo.TeamBaseQuota > 0 {
+			other.SetPublic("team_base_quota", relayInfo.TeamBaseQuota)
+		}
+		if relayInfo.TeamAddonQuota > 0 {
+			other.SetPublic("team_addon_quota", relayInfo.TeamAddonQuota)
+		}
+		if relayInfo.TeamPostDelta != 0 {
+			other.SetPublic("team_post_delta", relayInfo.TeamPostDelta)
+		}
+		// Wallet quota is not deducted when billed from a team.
+		other.SetPublic("wallet_quota_deducted", 0)
+	}
 }
 
 func appendRequestConversionChain(relayInfo *relaycommon.RelayInfo, other *model.LogOther) {
