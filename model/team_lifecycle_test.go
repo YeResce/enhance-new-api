@@ -433,3 +433,44 @@ func TestStandardTokensFromQuota(t *testing.T) {
 	assert.Equal(t, int64(1_000_000), StandardTokensFromQuota(500_000))
 	assert.Equal(t, int64(3_999_996), StandardTokensFromQuota(1_999_998))
 }
+
+func TestTeamTokensLifecycle(t *testing.T) {
+	truncateTables(t)
+
+	team, _ := setupTeamWithSubscription(t, 1, "Alpha", false, 1)
+	owner, err := GetTeamMemberByUserId(1)
+	require.NoError(t, err)
+	require.NoError(t, AssignSeatToMember(team.Id, owner.Id, firstAvailableSeatId(t, team.Id), 1))
+
+	// Group must be in the plan snapshot; the fixture plan has "default".
+	token, key, err := CreateTeamToken(team.Id, 1, 1, "my-key", "default", []string{"gpt-4o"}, -1)
+	require.NoError(t, err)
+	require.NotEmpty(t, key)
+	assert.Equal(t, team.Id, token.TeamId)
+	assert.Equal(t, 1, token.TeamCreatedBy)
+	assert.True(t, token.UnlimitedQuota, "team keys carry no per-key quota (§4.9)")
+
+	_, _, err = CreateTeamToken(team.Id, 1, 1, "bad-group", "vip", nil, -1)
+	require.Error(t, err, "groups outside the plan are rejected (§6.2)")
+
+	// Masked listing never leaks plaintext.
+	tokens, err := ListTeamTokens(team.Id)
+	require.NoError(t, err)
+	require.Len(t, tokens, 1)
+	assert.NotEqual(t, key, tokens[0].Key)
+	assert.Contains(t, tokens[0].Key, "*")
+
+	// Only the owning member can reveal the plaintext key.
+	other := insertTestUser(t, 30, "outsider")
+	_, err = RevealTeamToken(team.Id, token.Id, other.Id)
+	require.Error(t, err, "administrators cannot view plaintext keys (§16 item 10)")
+	revealed, err := RevealTeamToken(team.Id, token.Id, 1)
+	require.NoError(t, err)
+	assert.Equal(t, key, revealed)
+
+	// The owner can revoke their own key without manage_keys.
+	require.NoError(t, RevokeTeamToken(team.Id, token.Id, 1, false))
+	revoked, err := GetTokenById(token.Id)
+	require.NoError(t, err)
+	assert.Equal(t, common.TokenStatusDisabled, revoked.Status)
+}

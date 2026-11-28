@@ -256,6 +256,12 @@ func SetApiRouter(router *gin.Engine) {
 			teamRoute.GET("/usage/summary", controller.GetTeamUsageSummary)
 			teamRoute.GET("/usage/members", controller.GetTeamUsageMembers)
 			teamRoute.GET("/usage/records", controller.GetTeamUsageRecords)
+
+			// Team keys (§9.2, §4.9): reveal and revocation stay session-only.
+			teamRoute.GET("/tokens", controller.ListTeamTokens)
+			teamRoute.POST("/tokens", middleware.CriticalRateLimit(), controller.CreateTeamToken)
+			teamRoute.GET("/tokens/:id/key", middleware.CriticalRateLimit(), controller.RevealTeamToken)
+			teamRoute.DELETE("/tokens/:id", middleware.CriticalRateLimit(), controller.RevokeTeamToken)
 		}
 
 		// Public team plan marketplace (§9.2).

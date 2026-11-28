@@ -35,6 +35,7 @@ import {
   Ticket,
   User,
   Users,
+  UsersRound,
   Wallet,
   Workflow,
 } from 'lucide-react'
@@ -116,6 +117,11 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Wallet'),
             url: '/wallet',
             icon: Wallet,
+          },
+          {
+            title: t('Team'),
+            url: '/team/overview',
+            icon: UsersRound,
           },
           {
             title: t('Profile'),
