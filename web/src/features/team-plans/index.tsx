@@ -16,19 +16,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Check, Sparkles, Users } from 'lucide-react'
+import { Check, Sparkles } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { SectionPageLayout } from '@/components/layout'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
+import { PublicLayout } from '@/components/layout'
 import { LoadingState } from '@/components/loading-state'
+import { PageTransition } from '@/components/page-transition'
+import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
-import { StatusBadge } from '@/components/status-badge'
-import { TitledCard } from '@/components/ui/titled-card'
 import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { useAuthStore } from '@/stores/auth-store'
@@ -74,11 +74,11 @@ export function TeamPlans() {
       if (res.success) {
         setPlans(res.data || [])
       } else {
-        setError(res.message || t('Failed to load team plans'))
+        setError(res.message || t('Failed to load subscription services'))
       }
     } catch (e) {
-      handleServerError(e, t('Failed to load team plans'))
-      setError(t('Failed to load team plans'))
+      handleServerError(e, t('Failed to load subscription services'))
+      setError(t('Failed to load subscription services'))
     } finally {
       setLoading(false)
     }
@@ -91,31 +91,29 @@ export function TeamPlans() {
   const userQuota = Number(auth.user?.quota || 0)
 
   return (
-    <SectionPageLayout>
-      <SectionPageLayout.Title>{t('Team Plans')}</SectionPageLayout.Title>
-      <SectionPageLayout.Content>
-      <TitledCard
-        title={t('Team Plans')}
-        description={t(
-          'Teams get their own quota account, keys and usage, isolated from the personal wallet'
-        )}
-        icon={<Users className='h-4 w-4' />}
-        iconTone='info'
-        disableHoverEffect
-        contentClassName='space-y-4 sm:space-y-5'
-      >
+    <PublicLayout showMainContainer={false}>
+      <PageTransition className='mx-auto w-full max-w-[1280px] px-3 pt-16 pb-8 sm:px-6 sm:pt-20 sm:pb-10 xl:px-8'>
+        <header className='mb-6 space-y-2'>
+          <h1 className='text-2xl font-bold'>{t('Subscription Services')}</h1>
+          <p className='text-muted-foreground max-w-3xl text-sm'>
+            {t(
+              'Teams get their own quota account, keys and usage, isolated from the personal wallet'
+            )}
+          </p>
+        </header>
+
         {loading && <LoadingState />}
         {!loading && error && (
           <ErrorState description={error} onRetry={() => void fetchPlans()} />
         )}
         {!loading && !error && plans.length === 0 && (
           <EmptyState
-            title={t('No team plans available')}
-            description={t('Team plans have not been published yet')}
+            title={t('No subscription services available')}
+            description={t('Subscription services have not been published yet')}
           />
         )}
         {!loading && !error && plans.length > 0 && (
-          <div className='grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-3'>
+          <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3'>
             {plans.map((plan, index) => {
               const isPopular = index === 0 && plans.length > 1
               const price = Number(plan.price_per_seat || 0).toFixed(2)
@@ -130,10 +128,11 @@ export function TeamPlans() {
                   ? `${t('Shared quota pool')}`
                   : `${t('Independent seat quota')}`,
                 `${t('Max seats')}: ${plan.max_seats > 0 ? plan.max_seats : t('Unlimited')}`,
-                ...groupRatios.slice(0, 4).map(
-                  ([group, ratio]) =>
-                    `${t('Group ratio')} ${group}: ${ratio}`
-                ),
+                ...groupRatios
+                  .slice(0, 4)
+                  .map(
+                    ([group, ratio]) => `${t('Group ratio')} ${group}: ${ratio}`
+                  ),
                 allowedModels.length > 0
                   ? `${t('Allowed models')}: ${allowedModels.slice(0, 3).join(', ')}${allowedModels.length > 3 ? '…' : ''}`
                   : `${t('Allowed models')}: ${t('All models')}`,
@@ -149,9 +148,7 @@ export function TeamPlans() {
                   <CardContent className='flex h-full flex-col p-3.5 sm:p-4'>
                     <div className='mb-2 flex items-start justify-between gap-3'>
                       <div className='min-w-0'>
-                        <h4 className='truncate font-semibold'>
-                          {plan.title}
-                        </h4>
+                        <h4 className='truncate font-semibold'>{plan.title}</h4>
                         {plan.subtitle && (
                           <p className='text-muted-foreground truncate text-xs'>
                             {plan.subtitle}
@@ -208,16 +205,15 @@ export function TeamPlans() {
             })}
           </div>
         )}
-      </TitledCard>
 
-      <TeamPlanPurchaseDialog
-        open={purchaseOpen}
-        onOpenChange={setPurchaseOpen}
-        plan={selectedPlan}
-        userQuota={userQuota}
-        onPurchaseSuccess={fetchPlans}
-      />
-      </SectionPageLayout.Content>
-    </SectionPageLayout>
+        <TeamPlanPurchaseDialog
+          open={purchaseOpen}
+          onOpenChange={setPurchaseOpen}
+          plan={selectedPlan}
+          userQuota={userQuota}
+          onPurchaseSuccess={fetchPlans}
+        />
+      </PageTransition>
+    </PublicLayout>
   )
 }

@@ -16,28 +16,30 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useState } from 'react'
+import type { ColumnDef } from '@tanstack/react-table'
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useState,
+  type ForwardedRef,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { DataTablePage, useDataTable } from '@/components/data-table'
 import { Dialog } from '@/components/dialog'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import { TitledCard } from '@/components/ui/titled-card'
 import { Textarea } from '@/components/ui/textarea'
 import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+
 import {
   createAdminTeamPlan,
   getAdminTeamPlans,
@@ -62,24 +64,120 @@ const emptyPlan: Partial<AdminTeamPlan> = {
 }
 
 // TeamPlansAdmin manages the team plan catalog (§9.3, §10.1 团队套餐).
-export function TeamPlansAdmin() {
+export type TeamPlansAdminHandle = {
+  openCreateDialog: () => void
+}
+
+function TeamPlansAdminContent(
+  _props: object,
+  ref: ForwardedRef<TeamPlansAdminHandle>
+) {
   const { t } = useTranslation()
   const [plans, setPlans] = useState<AdminTeamPlan[]>([])
   const [editing, setEditing] = useState<Partial<AdminTeamPlan> | null>(null)
   const [saving, setSaving] = useState(false)
+  const [loading, setLoading] = useState(true)
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      openCreateDialog: () => setEditing({ ...emptyPlan }),
+    }),
+    []
+  )
 
   const load = useCallback(async () => {
     try {
       const res = await getAdminTeamPlans()
-      if (res.success) setPlans(res.data || [])
+      if (res.success) {
+        setPlans(res.data || [])
+      } else {
+        handleServerError(res, t('Failed to load subscription services'))
+      }
     } catch (error) {
-      handleServerError(error)
+      handleServerError(error, t('Failed to load subscription services'))
+    } finally {
+      setLoading(false)
     }
-  }, [])
+  }, [t])
 
   useEffect(() => {
     void load()
   }, [load])
+
+  const handleToggle = useCallback(
+    async (plan: AdminTeamPlan) => {
+      try {
+        const res = await patchAdminTeamPlanStatus(plan.id, !plan.enabled)
+        if (res.success) await load()
+        else handleServerError(res, t('Update failed'))
+      } catch (error) {
+        handleServerError(error, t('Update failed'))
+      }
+    },
+    [load, t]
+  )
+
+  const columns = useMemo<ColumnDef<AdminTeamPlan>[]>(
+    () => [
+      {
+        accessorKey: 'title',
+        header: t('Name'),
+        meta: { mobileTitle: true },
+        cell: ({ row }) => (
+          <span className='font-medium'>{row.original.title}</span>
+        ),
+      },
+      {
+        accessorKey: 'price_per_seat',
+        header: t('Per-seat price'),
+        cell: ({ row }) => `$${Number(row.original.price_per_seat).toFixed(2)}`,
+      },
+      {
+        accessorKey: 'quota_per_seat',
+        header: t('Per-seat quota'),
+        cell: ({ row }) => formatQuota(row.original.quota_per_seat),
+      },
+      {
+        accessorKey: 'shared_pool_enabled',
+        header: t('Shared quota pool'),
+        cell: ({ row }) =>
+          row.original.shared_pool_enabled ? t('Yes') : t('No'),
+      },
+      {
+        accessorKey: 'enabled',
+        header: t('Status'),
+        cell: ({ row }) => (
+          <StatusBadge
+            label={row.original.enabled ? t('ENABLED') : t('DISABLED')}
+            variant={row.original.enabled ? 'success' : 'neutral'}
+            copyable={false}
+          />
+        ),
+      },
+      {
+        id: 'actions',
+        header: t('Actions'),
+        cell: ({ row }) => (
+          <div className='flex justify-end gap-2'>
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => void handleToggle(row.original)}
+            >
+              {row.original.enabled ? t('Disable') : t('Enable')}
+            </Button>
+            <Button size='sm' onClick={() => setEditing(row.original)}>
+              {t('Edit')}
+            </Button>
+          </div>
+        ),
+        meta: { pinned: 'right' },
+      },
+    ],
+    [handleToggle, t]
+  )
+  const { table } = useDataTable({ data: plans, columns })
 
   const handleSave = async () => {
     if (!editing) return
@@ -102,85 +200,29 @@ export function TeamPlansAdmin() {
     }
   }
 
-  const handleToggle = async (plan: AdminTeamPlan) => {
-    try {
-      const res = await patchAdminTeamPlanStatus(plan.id, !plan.enabled)
-      if (res.success) await load()
-      else handleServerError(res, t('Update failed'))
-    } catch (error) {
-      handleServerError(error, t('Update failed'))
-    }
-  }
-
   return (
-    <TitledCard
-      title={t('Team Plans')}
-      description={t(
-        'Absolute group ratios apply to team keys; configure them carefully'
-      )}
-      icon={<span />}
-      disableHoverEffect
-      contentClassName='space-y-4'
-    >
-      <div className='flex justify-end'>
-        <Button size='sm' onClick={() => setEditing({ ...emptyPlan })}>
-          {t('Create Team Plan')}
-        </Button>
-      </div>
-      <div className='overflow-x-auto'>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t('Name')}</TableHead>
-              <TableHead>{t('Per-seat price')}</TableHead>
-              <TableHead>{t('Per-seat quota')}</TableHead>
-              <TableHead>{t('Shared quota pool')}</TableHead>
-              <TableHead>{t('Status')}</TableHead>
-              <TableHead className='text-right'>{t('Actions')}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {plans.map((plan) => (
-              <TableRow key={plan.id}>
-                <TableCell className='font-medium'>{plan.title}</TableCell>
-                <TableCell>${Number(plan.price_per_seat).toFixed(2)}</TableCell>
-                <TableCell>{formatQuota(plan.quota_per_seat)}</TableCell>
-                <TableCell>
-                  {plan.shared_pool_enabled ? t('Yes') : t('No')}
-                </TableCell>
-                <TableCell>
-                  <StatusBadge
-                    label={plan.enabled ? t('ENABLED') : t('DISABLED')}
-                    variant={plan.enabled ? 'success' : 'neutral'}
-                    copyable={false}
-                  />
-                </TableCell>
-                <TableCell className='text-right'>
-                  <div className='flex justify-end gap-2'>
-                    <Button
-                      size='sm'
-                      variant='outline'
-                      onClick={() => void handleToggle(plan)}
-                    >
-                      {plan.enabled ? t('Disable') : t('Enable')}
-                    </Button>
-                    <Button size='sm' onClick={() => setEditing(plan)}>
-                      {t('Edit')}
-                    </Button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-
+    <>
+      <DataTablePage
+        table={table}
+        columns={columns}
+        isLoading={loading}
+        emptyTitle={t('No subscription services available')}
+        emptyDescription={t(
+          'Subscription services have not been published yet'
+        )}
+        skeletonKeyPrefix='team-subscription-services'
+        applyHeaderSize
+      />
       <Dialog
         open={!!editing}
         onOpenChange={(open) => {
           if (!open) setEditing(null)
         }}
-        title={editing?.id ? t('Edit Team Plan') : t('Create Team Plan')}
+        title={
+          editing?.id
+            ? t('Edit Subscription Service')
+            : t('Create Subscription Service')
+        }
         contentClassName='sm:max-w-lg'
         contentHeight='auto'
         bodyClassName='space-y-3'
@@ -235,7 +277,10 @@ export function TeamPlansAdmin() {
                   type='number'
                   value={editing.min_seats ?? 1}
                   onChange={(e) =>
-                    setEditing({ ...editing, min_seats: Number(e.target.value) || 1 })
+                    setEditing({
+                      ...editing,
+                      min_seats: Number(e.target.value) || 1,
+                    })
                   }
                 />
               </div>
@@ -246,7 +291,10 @@ export function TeamPlansAdmin() {
                   type='number'
                   value={editing.max_seats ?? 0}
                   onChange={(e) =>
-                    setEditing({ ...editing, max_seats: Number(e.target.value) || 0 })
+                    setEditing({
+                      ...editing,
+                      max_seats: Number(e.target.value) || 0,
+                    })
                   }
                 />
               </div>
@@ -285,12 +333,18 @@ export function TeamPlansAdmin() {
               />
               <Label>{t('Shared quota pool')}</Label>
             </div>
-            <Button className='w-full' disabled={saving} onClick={() => void handleSave()}>
+            <Button
+              className='w-full'
+              disabled={saving}
+              onClick={() => void handleSave()}
+            >
               {saving ? t('Processing') : t('Save')}
             </Button>
           </>
         )}
       </Dialog>
-    </TitledCard>
+    </>
   )
 }
+
+export const TeamPlansAdmin = forwardRef(TeamPlansAdminContent)

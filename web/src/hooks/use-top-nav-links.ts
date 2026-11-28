@@ -88,13 +88,13 @@ export function useTopNavLinks(): TopNavLink[] {
 
   // Team plans (public marketplace)
   const teamPlans = modules?.['team-plans']
-  if (
-    teamPlans &&
-    typeof teamPlans === 'object' &&
-    teamPlans.enabled
-  ) {
+  if (teamPlans && typeof teamPlans === 'object' && teamPlans.enabled) {
     const requiresAuth = teamPlans.requireAuth && !isAuthed
-    links.push({ title: t('Team Plans'), href: '/team-plans', requiresAuth })
+    links.push({
+      title: t('Subscription Services'),
+      href: '/team-plans',
+      requiresAuth,
+    })
   }
 
   // Docs (supports external links)

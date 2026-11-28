@@ -372,6 +372,14 @@ func InitResources() error {
 	}
 	model.InitOptionMap()
 
+	// Demo data is opt-in and only for a development deployment; a failure must
+	// not prevent the gateway from starting.
+	if common.IsMasterNode && common.DemoSeedEnabled {
+		if err := model.SeedSubscriptionDemoData(); err != nil {
+			common.SysError(common.LogText("failed to insert the subscription demo data: %s", err.Error()))
+		}
+	}
+
 	// 清理旧的磁盘缓存文件
 	common.CleanupOldCacheFiles()
 

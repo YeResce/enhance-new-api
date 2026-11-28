@@ -16,26 +16,28 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useState } from 'react'
+import type { ColumnDef } from '@tanstack/react-table'
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useState,
+  type ForwardedRef,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { DataTablePage, useDataTable } from '@/components/data-table'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import { TitledCard } from '@/components/ui/titled-card'
 import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+
 import {
   createAdminTeamPack,
   deleteAdminTeamPack,
@@ -53,25 +55,95 @@ const emptyPack: Partial<AdminTeamPack> = {
 }
 
 // TeamPacksAdmin manages the add-on pack catalog (§9.3, §10.1 加量包).
-export function TeamPacksAdmin() {
+export type TeamPacksAdminHandle = {
+  openCreateDialog: () => void
+}
+
+function TeamPacksAdminContent(
+  _props: object,
+  ref: ForwardedRef<TeamPacksAdminHandle>
+) {
   const { t } = useTranslation()
   const [packs, setPacks] = useState<AdminTeamPack[]>([])
   const [editing, setEditing] = useState<Partial<AdminTeamPack> | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<AdminTeamPack | null>(null)
   const [saving, setSaving] = useState(false)
+  const [loading, setLoading] = useState(true)
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      openCreateDialog: () => setEditing({ ...emptyPack }),
+    }),
+    []
+  )
 
   const load = useCallback(async () => {
     try {
       const res = await getAdminTeamPacks()
-      if (res.success) setPacks(res.data || [])
+      if (res.success) {
+        setPacks(res.data || [])
+      } else {
+        handleServerError(res, t('Failed to load add-on packs'))
+      }
     } catch (error) {
-      handleServerError(error)
+      handleServerError(error, t('Failed to load add-on packs'))
+    } finally {
+      setLoading(false)
     }
-  }, [])
+  }, [t])
 
   useEffect(() => {
     void load()
   }, [load])
+
+  const columns = useMemo<ColumnDef<AdminTeamPack>[]>(
+    () => [
+      {
+        accessorKey: 'name',
+        header: t('Name'),
+        meta: { mobileTitle: true },
+        cell: ({ row }) => (
+          <span className='font-medium'>{row.original.name}</span>
+        ),
+      },
+      {
+        accessorKey: 'price',
+        header: t('Amount'),
+        cell: ({ row }) => `$${Number(row.original.price).toFixed(2)}`,
+      },
+      {
+        accessorKey: 'quota',
+        header: t('Quota'),
+        cell: ({ row }) => formatQuota(row.original.quota),
+      },
+      {
+        id: 'actions',
+        header: t('Actions'),
+        cell: ({ row }) => (
+          <div className='flex justify-end gap-2'>
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => setEditing(row.original)}
+            >
+              {t('Edit')}
+            </Button>
+            <Button
+              size='sm'
+              variant='destructive'
+              onClick={() => setDeleteTarget(row.original)}
+            >
+              {t('Delete')}
+            </Button>
+          </div>
+        ),
+        meta: { pinned: 'right' },
+      },
+    ],
+    [t]
+  )
+  const { table } = useDataTable({ data: packs, columns })
 
   const handleSave = async () => {
     if (!editing) return
@@ -111,58 +183,18 @@ export function TeamPacksAdmin() {
   }
 
   return (
-    <TitledCard
-      title={t('Add-on Packs')}
-      description={t('Add-on packs are permanent and non-refundable')}
-      icon={<span />}
-      disableHoverEffect
-      contentClassName='space-y-4'
-    >
-      <div className='flex justify-end'>
-        <Button size='sm' onClick={() => setEditing({ ...emptyPack })}>
-          {t('Create Pack')}
-        </Button>
-      </div>
-      <div className='overflow-x-auto'>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t('Name')}</TableHead>
-              <TableHead>{t('Amount')}</TableHead>
-              <TableHead>{t('Quota')}</TableHead>
-              <TableHead className='text-right'>{t('Actions')}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {packs.map((pack) => (
-              <TableRow key={pack.id}>
-                <TableCell className='font-medium'>{pack.name}</TableCell>
-                <TableCell>${Number(pack.price).toFixed(2)}</TableCell>
-                <TableCell>{formatQuota(pack.quota)}</TableCell>
-                <TableCell className='text-right'>
-                  <div className='flex justify-end gap-2'>
-                    <Button
-                      size='sm'
-                      variant='outline'
-                      onClick={() => setEditing(pack)}
-                    >
-                      {t('Edit')}
-                    </Button>
-                    <Button
-                      size='sm'
-                      variant='destructive'
-                      onClick={() => setDeleteTarget(pack)}
-                    >
-                      {t('Delete')}
-                    </Button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-
+    <>
+      <DataTablePage
+        table={table}
+        columns={columns}
+        isLoading={loading}
+        emptyTitle={t('No add-on packs available')}
+        emptyDescription={t(
+          'Create add-on packs to make them available for purchase'
+        )}
+        skeletonKeyPrefix='team-add-on-packs'
+        applyHeaderSize
+      />
       <Dialog
         open={!!editing}
         onOpenChange={(open) => {
@@ -195,7 +227,10 @@ export function TeamPacksAdmin() {
                   step='0.01'
                   value={editing.price ?? 0}
                   onChange={(e) =>
-                    setEditing({ ...editing, price: Number(e.target.value) || 0 })
+                    setEditing({
+                      ...editing,
+                      price: Number(e.target.value) || 0,
+                    })
                   }
                 />
               </div>
@@ -206,12 +241,19 @@ export function TeamPacksAdmin() {
                   type='number'
                   value={editing.quota ?? 0}
                   onChange={(e) =>
-                    setEditing({ ...editing, quota: Number(e.target.value) || 0 })
+                    setEditing({
+                      ...editing,
+                      quota: Number(e.target.value) || 0,
+                    })
                   }
                 />
               </div>
             </div>
-            <Button className='w-full' disabled={saving} onClick={() => void handleSave()}>
+            <Button
+              className='w-full'
+              disabled={saving}
+              onClick={() => void handleSave()}
+            >
               {saving ? t('Processing') : t('Save')}
             </Button>
           </>
@@ -228,6 +270,8 @@ export function TeamPacksAdmin() {
         confirmText={t('Delete')}
         handleConfirm={() => void handleDelete()}
       />
-    </TitledCard>
+    </>
   )
 }
+
+export const TeamPacksAdmin = forwardRef(TeamPacksAdminContent)

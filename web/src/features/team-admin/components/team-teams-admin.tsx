@@ -16,28 +16,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useState } from 'react'
+import type { ColumnDef, PaginationState } from '@tanstack/react-table'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
+import { DataTablePage, useDataTable } from '@/components/data-table'
 import { Dialog } from '@/components/dialog'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import { TitledCard } from '@/components/ui/titled-card'
 import { Textarea } from '@/components/ui/textarea'
 import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+
 import {
   adjustTeamQuota,
   getAdminTeams,
@@ -53,8 +47,13 @@ export function TeamTeamsAdmin() {
   const { t } = useTranslation()
   const [teams, setTeams] = useState<AdminTeam[]>([])
   const [total, setTotal] = useState(0)
-  const [page, setPage] = useState(1)
+  const [pagination, setPagination] = useState<PaginationState>({
+    pageIndex: 0,
+    pageSize: 20,
+  })
+  const [searchInput, setSearchInput] = useState('')
   const [keyword, setKeyword] = useState('')
+  const [loading, setLoading] = useState(true)
   const [adjustTarget, setAdjustTarget] = useState<AdminTeam | null>(null)
   const [adjustQuota, setAdjustQuota] = useState(0)
   const [adjustReason, setAdjustReason] = useState('')
@@ -64,26 +63,30 @@ export function TeamTeamsAdmin() {
   const [ledgerTarget, setLedgerTarget] = useState<AdminTeam | null>(null)
   const [ledger, setLedger] = useState<AdminTeamLedgerEntry[]>([])
 
-  const pageSize = 20
-
-  const load = useCallback(
-    async (targetPage: number) => {
-      try {
-        const res = await getAdminTeams(keyword, targetPage, pageSize)
-        if (res.success && res.data) {
-          setTeams(res.data.items || [])
-          setTotal(res.data.total || 0)
-        }
-      } catch (error) {
-        handleServerError(error)
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const res = await getAdminTeams(
+        keyword,
+        pagination.pageIndex + 1,
+        pagination.pageSize
+      )
+      if (res.success && res.data) {
+        setTeams(res.data.items || [])
+        setTotal(res.data.total || 0)
+      } else {
+        handleServerError(res, t('Failed to load teams'))
       }
-    },
-    [keyword]
-  )
+    } catch (error) {
+      handleServerError(error, t('Failed to load teams'))
+    } finally {
+      setLoading(false)
+    }
+  }, [keyword, pagination.pageIndex, pagination.pageSize, t])
 
   useEffect(() => {
-    void load(page)
-  }, [load, page])
+    void load()
+  }, [load])
 
   const handleAdjust = async () => {
     if (!adjustTarget) return
@@ -117,7 +120,7 @@ export function TeamTeamsAdmin() {
       if (res.success) {
         toast.success(t('Team subscription invalidated'))
         setInvalidateTarget(null)
-        await load(page)
+        await load()
       } else {
         handleServerError(res, t('Failed to invalidate team subscription'))
       }
@@ -126,7 +129,7 @@ export function TeamTeamsAdmin() {
     }
   }
 
-  const openLedger = async (team: AdminTeam) => {
+  const openLedger = useCallback(async (team: AdminTeam) => {
     setLedgerTarget(team)
     try {
       const res = await getTeamLedger(team.id, 1, 50)
@@ -136,108 +139,113 @@ export function TeamTeamsAdmin() {
     } catch (error) {
       handleServerError(error)
     }
-  }
+  }, [])
 
-  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+  const columns = useMemo<ColumnDef<AdminTeam>[]>(
+    () => [
+      {
+        accessorKey: 'name',
+        header: t('Team'),
+        meta: { mobileTitle: true },
+        cell: ({ row }) => (
+          <span className='font-medium'>{row.original.name}</span>
+        ),
+      },
+      {
+        accessorKey: 'owner_id',
+        header: t('Owner ID'),
+      },
+      {
+        accessorKey: 'status',
+        header: t('Status'),
+        cell: ({ row }) => (
+          <StatusBadge
+            label={t(row.original.status.toUpperCase())}
+            variant={row.original.status === 'active' ? 'success' : 'neutral'}
+            copyable={false}
+          />
+        ),
+      },
+      {
+        id: 'actions',
+        header: t('Actions'),
+        cell: ({ row }) => (
+          <div className='flex justify-end gap-2'>
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => setAdjustTarget(row.original)}
+            >
+              {t('Adjust quota')}
+            </Button>
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => void openLedger(row.original)}
+            >
+              {t('Ledger')}
+            </Button>
+            <Button
+              size='sm'
+              variant='destructive'
+              onClick={() => setInvalidateTarget(row.original)}
+            >
+              {t('Invalidate subscription')}
+            </Button>
+          </div>
+        ),
+        meta: { pinned: 'right' },
+      },
+    ],
+    [openLedger, t]
+  )
+  const { table } = useDataTable({
+    data: teams,
+    columns,
+    pagination,
+    onPaginationChange: setPagination,
+    manualPagination: true,
+    totalCount: total,
+  })
 
   return (
-    <TitledCard
-      title={t('Teams')}
-      description={t(
-        'Quota adjustments require a reason and are audited (§12)'
-      )}
-      icon={<span />}
-      disableHoverEffect
-      contentClassName='space-y-4'
-    >
-      <div className='flex gap-2'>
-        <Input
-          value={keyword}
-          placeholder={t('Search teams by name')}
-          onChange={(e) => setKeyword(e.target.value)}
-        />
-        <Button variant='outline' onClick={() => setPage(1)}>
-          {t('Search')}
-        </Button>
-      </div>
-
-      <div className='overflow-x-auto'>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t('Team')}</TableHead>
-              <TableHead>{t('Owner ID')}</TableHead>
-              <TableHead>{t('Status')}</TableHead>
-              <TableHead className='text-right'>{t('Actions')}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {teams.map((team) => (
-              <TableRow key={team.id}>
-                <TableCell className='font-medium'>{team.name}</TableCell>
-                <TableCell>{team.owner_id}</TableCell>
-                <TableCell>
-                  <StatusBadge
-                    label={t(team.status.toUpperCase())}
-                    variant={team.status === 'active' ? 'success' : 'neutral'}
-                    copyable={false}
-                  />
-                </TableCell>
-                <TableCell className='text-right'>
-                  <div className='flex justify-end gap-2'>
-                    <Button
-                      size='sm'
-                      variant='outline'
-                      onClick={() => setAdjustTarget(team)}
-                    >
-                      {t('Adjust quota')}
-                    </Button>
-                    <Button
-                      size='sm'
-                      variant='outline'
-                      onClick={() => void openLedger(team)}
-                    >
-                      {t('Ledger')}
-                    </Button>
-                    <Button
-                      size='sm'
-                      variant='destructive'
-                      onClick={() => setInvalidateTarget(team)}
-                    >
-                      {t('Invalidate subscription')}
-                    </Button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-
-      {totalPages > 1 && (
-        <div className='flex items-center justify-end gap-2'>
-          <Button
-            size='sm'
-            variant='outline'
-            disabled={page <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-          >
-            {t('Previous Page')}
-          </Button>
-          <span className='text-muted-foreground text-xs'>
-            {page} / {totalPages}
-          </span>
-          <Button
-            size='sm'
-            variant='outline'
-            disabled={page >= totalPages}
-            onClick={() => setPage((p) => p + 1)}
-          >
-            {t('Next Page')}
-          </Button>
-        </div>
-      )}
-
+    <>
+      <DataTablePage
+        table={table}
+        columns={columns}
+        isLoading={loading}
+        emptyTitle={t('No teams available')}
+        emptyDescription={
+          keyword
+            ? t('No teams match your search')
+            : t('Teams that have been created will appear here')
+        }
+        skeletonKeyPrefix='admin-teams'
+        applyHeaderSize
+        toolbar={
+          <div className='flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between'>
+            <form
+              className='flex flex-col gap-2 sm:flex-row'
+              onSubmit={(event) => {
+                event.preventDefault()
+                setPagination((current) => ({ ...current, pageIndex: 0 }))
+                setKeyword(searchInput.trim())
+              }}
+            >
+              <Input
+                value={searchInput}
+                placeholder={t('Search teams by name')}
+                aria-label={t('Search teams by name')}
+                onChange={(event) => setSearchInput(event.target.value)}
+                className='min-w-0 sm:max-w-sm'
+              />
+              <Button type='submit' variant='outline'>
+                {t('Search')}
+              </Button>
+            </form>
+          </div>
+        }
+      />
       <Dialog
         open={!!adjustTarget}
         onOpenChange={(open) => {
@@ -325,6 +333,6 @@ export function TeamTeamsAdmin() {
         confirmText={t('Confirm')}
         handleConfirm={() => void handleInvalidate()}
       />
-    </TitledCard>
+    </>
   )
 }

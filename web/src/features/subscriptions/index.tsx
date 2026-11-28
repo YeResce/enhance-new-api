@@ -16,15 +16,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Info } from 'lucide-react'
-import { useState } from 'react'
+import { Info, Plus } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { TeamPlansAdmin } from '@/features/team-admin/components/team-plans-admin'
-import { TeamPacksAdmin } from '@/features/team-admin/components/team-packs-admin'
+import {
+  TeamPacksAdmin,
+  type TeamPacksAdminHandle,
+} from '@/features/team-admin/components/team-packs-admin'
+import {
+  TeamPlansAdmin,
+  type TeamPlansAdminHandle,
+} from '@/features/team-admin/components/team-plans-admin'
 import { TeamTeamsAdmin } from '@/features/team-admin/components/team-teams-admin'
 
 import { SubscriptionsDialogs } from './components/subscriptions-dialogs'
@@ -39,6 +46,8 @@ function SubscriptionsContent() {
   const { t } = useTranslation()
   const { complianceConfirmed } = useSubscriptions()
   const [section, setSection] = useState('personal')
+  const teamPlansAdminRef = useRef<TeamPlansAdminHandle>(null)
+  const teamPacksAdminRef = useRef<TeamPacksAdminHandle>(null)
 
   return (
     <>
@@ -57,6 +66,24 @@ function SubscriptionsContent() {
               </AlertDescription>
             </Alert>
             {section === 'personal' && <SubscriptionsPrimaryButtons />}
+            {section === 'team-plans' && (
+              <Button
+                size='sm'
+                onClick={() => teamPlansAdminRef.current?.openCreateDialog()}
+              >
+                <Plus className='h-4 w-4' />
+                {t('Create Subscription Service')}
+              </Button>
+            )}
+            {section === 'packs' && (
+              <Button
+                size='sm'
+                onClick={() => teamPacksAdminRef.current?.openCreateDialog()}
+              >
+                <Plus className='h-4 w-4' />
+                {t('Create Pack')}
+              </Button>
+            )}
           </div>
         </SectionPageLayout.Actions>
         <SectionPageLayout.Content>
@@ -67,7 +94,7 @@ function SubscriptionsContent() {
                   {t('Personal Subscriptions')}
                 </TabsTrigger>
                 <TabsTrigger value='team-plans'>
-                  {t('Team Plans')}
+                  {t('Subscription Services')}
                 </TabsTrigger>
                 <TabsTrigger value='packs'>{t('Add-on Packs')}</TabsTrigger>
                 <TabsTrigger value='teams'>{t('Teams')}</TabsTrigger>
@@ -87,9 +114,21 @@ function SubscriptionsContent() {
                 <SubscriptionsTable />
               </div>
             )}
-            {section === 'team-plans' && <TeamPlansAdmin />}
-            {section === 'packs' && <TeamPacksAdmin />}
-            {section === 'teams' && <TeamTeamsAdmin />}
+            {section === 'team-plans' && (
+              <div className='min-h-0 flex-1'>
+                <TeamPlansAdmin ref={teamPlansAdminRef} />
+              </div>
+            )}
+            {section === 'packs' && (
+              <div className='min-h-0 flex-1'>
+                <TeamPacksAdmin ref={teamPacksAdminRef} />
+              </div>
+            )}
+            {section === 'teams' && (
+              <div className='min-h-0 flex-1'>
+                <TeamTeamsAdmin />
+              </div>
+            )}
           </div>
         </SectionPageLayout.Content>
       </SectionPageLayout>

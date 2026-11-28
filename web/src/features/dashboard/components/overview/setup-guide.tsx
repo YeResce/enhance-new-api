@@ -77,7 +77,7 @@ export function SetupGuideCard(props: SetupGuideCardProps) {
               <Button
                 variant='outline'
                 size='sm'
-                aria-expanded={true}
+                aria-expanded
                 aria-controls={props.id}
                 onClick={props.onHide}
               >
