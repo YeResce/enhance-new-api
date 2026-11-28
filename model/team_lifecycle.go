@@ -679,3 +679,47 @@ func FreezeDueTeamSubscriptions(limit int) error {
 func purgeTeamRuntimeCacheAll() {
 	_ = getTeamRuntimeCache().Purge()
 }
+
+// PurgeTeamRuntimeCacheByTeam exposes the runtime-cache purge for callers
+// outside the model package (admin operations).
+func PurgeTeamRuntimeCacheByTeam(teamId int) {
+	purgeTeamRuntimeCacheByTeam(teamId)
+}
+
+// AdminInvalidateTeamSubscription cancels the running subscription and
+// freezes the team: keys disabled, active seats released, members suspended
+// (§9.3 作废订阅).
+func AdminInvalidateTeamSubscription(teamId int) error {
+	if _, err := GetTeamById(teamId); err != nil {
+		return err
+	}
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := disableTeamTokensTx(tx, teamId); err != nil {
+			return err
+		}
+		if err := tx.Model(&TeamSeat{}).
+			Where("team_id = ? AND status = ?", teamId, TeamSeatStatusActive).
+			Updates(map[string]any{"status": TeamSeatStatusExpired, "member_id": nil}).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&TeamMember{}).
+			Where("team_id = ? AND status = ?", teamId, TeamMemberStatusActive).
+			Update("status", TeamMemberStatusSuspended).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&TeamSubscription{}).
+			Where("team_id = ? AND status IN ?", teamId,
+				[]string{TeamSubscriptionStatusActive, TeamSubscriptionStatusGrace}).
+			Update("status", TeamSubscriptionStatusCancelled).Error; err != nil {
+			return err
+		}
+		return tx.Model(&Team{}).Where("id = ? AND status IN ?", teamId,
+			[]string{TeamStatusActive, TeamStatusGrace}).
+			Update("status", TeamStatusFrozen).Error
+	})
+	if err != nil {
+		return err
+	}
+	purgeTeamRuntimeCacheByTeam(teamId)
+	return nil
+}
