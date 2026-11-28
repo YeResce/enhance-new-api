@@ -113,7 +113,7 @@ For commercial licensing, please contact support@quantumnous.com
     @apply overflow-x-hidden font-sans;
   }
   body {
-    @apply bg-background text-foreground has-[div[data-variant='inset']]:bg-sidebar min-h-svh w-full;
+    @apply bg-canvas text-foreground has-[div[data-variant='inset']]:bg-sidebar min-h-svh w-full;
     /* Font is driven by the theme's font axis via `--font-body`
      * (defined in theme.css, swapped by `[data-theme-font='...']` blocks
      * in theme-presets.css). Defaults to the browser's sans-serif. */
@@ -295,25 +295,25 @@ For commercial licensing, please contact support@quantumnous.com
     background-image: radial-gradient(var(--tw-gradient-stops));
   }
 
-  /* Glass morphism effects - matching Launch UI template */
+  /* Glass morphism effects — Arco elevated surface treatment */
   .glass-1 {
-    @apply border-border from-card/80 to-card/40 dark:border-border/10 dark:border-b-border/5 dark:border-t-border/20 dark:from-card/5 dark:to-card/0 border bg-linear-to-b;
+    @apply border-border from-card/90 to-card/50 dark:border-border/20 dark:from-card/15 dark:to-card/5 border bg-linear-to-b shadow-sm;
   }
 
   .glass-2 {
-    @apply border-border from-card/100 to-card/80 dark:border-border/10 dark:border-b-border/5 dark:border-t-border/20 dark:from-card/10 dark:to-card/5 border bg-linear-to-b;
+    @apply border-border from-card/100 to-card/90 dark:border-border/20 dark:from-card/20 dark:to-card/10 border bg-linear-to-b shadow-sm;
   }
 
   .glass-3 {
-    @apply border-border from-card/30 to-card/20 dark:border-border/10 dark:border-t-border/20 dark:border-b-border/5 dark:from-primary/5 dark:to-primary/2 border bg-linear-to-b;
+    @apply border-border from-primary/8 to-primary/3 dark:border-border/20 dark:from-primary/12 dark:to-primary/4 border bg-linear-to-b shadow-sm;
   }
 
   .glass-4 {
-    @apply border-border border-b-input/90 from-card/60 to-card/20 dark:border-border/10 dark:border-t-border/30 dark:from-primary/10 dark:to-primary/5 border bg-linear-to-b dark:border-b-0;
+    @apply border-border from-primary/12 to-primary/4 dark:border-border/20 dark:from-primary/16 dark:to-primary/6 border bg-linear-to-b shadow-md;
   }
 
   .glass-5 {
-    @apply border-border border-b-input from-card/100 to-card/20 dark:border-border/10 dark:border-t-border/30 dark:from-primary/15 dark:to-primary/5 border bg-linear-to-b dark:border-b-0;
+    @apply border-border from-primary/16 to-primary/6 dark:border-border/20 dark:from-primary/20 dark:to-primary/8 border bg-linear-to-b shadow-md;
   }
 
   /* Fade effects - matching Launch UI template */

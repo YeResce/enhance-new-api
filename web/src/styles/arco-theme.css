@@ -37,57 +37,57 @@ For commercial licensing, please contact support@quantumnous.com
 }
 
 :root {
-  /* Arco neutral ramp */
-  --arco-gray-1: #f7f8fa;
-  --arco-gray-2: #f2f3f5;
-  --arco-gray-3: #e5e6eb;
-  --arco-gray-4: #c9cdd4;
-  --arco-gray-5: #a9aeb8;
-  --arco-gray-6: #86909c;
-  --arco-gray-7: #6b7785;
-  --arco-gray-8: #4e5969;
-  --arco-gray-9: #272e3b;
-  --arco-gray-10: #1d2129;
+  /* Enhanced Arco neutral ramp — warmer light surfaces */
+  --arco-gray-1: #fafbfc;
+  --arco-gray-2: #f5f6f8;
+  --arco-gray-3: #eff0f3;
+  --arco-gray-4: #e0e3e8;
+  --arco-gray-5: #c5c9d0;
+  --arco-gray-6: #a0a6b0;
+  --arco-gray-7: #7a8291;
+  --arco-gray-8: #55606d;
+  --arco-gray-9: #333c47;
+  --arco-gray-10: #1a2332;
 
-  /* Arco primary ramp */
-  --arco-blue-1: #e8f3ff;
-  --arco-blue-2: #bedaff;
-  --arco-blue-3: #94bfff;
-  --arco-blue-4: #6aa1ff;
-  --arco-blue-5: #4080ff;
-  --arco-blue-6: #165dff;
-  --arco-blue-7: #0e42d2;
-  --arco-blue-8: #0a2ba2;
-  --arco-blue-9: #072071;
-  --arco-blue-10: #041c4a;
+  /* Deep Teal-Green primary ramp — enterprise elegance */
+  --arco-teal-1: #e8f5f2;
+  --arco-teal-2: #c5e9e1;
+  --arco-teal-3: #9edccf;
+  --arco-teal-4: #6bcfbb;
+  --arco-teal-5: #3bbd9f;
+  --arco-teal-6: #0d7e5a;
+  --arco-teal-7: #0a6448;
+  --arco-teal-8: #084a37;
+  --arco-teal-9: #052f26;
+  --arco-teal-10: #031b16;
 
   /* Arco functional ramps (6 = default, 5 = hover, 7 = active) */
-  --arco-green-1: #e8ffea;
-  --arco-green-5: #23c343;
-  --arco-green-6: #00b42a;
-  --arco-green-7: #009a29;
-  --arco-orange-1: #fff7e8;
-  --arco-orange-5: #ff9a2e;
-  --arco-orange-6: #ff7d00;
-  --arco-orange-7: #d25f00;
-  --arco-red-1: #ffece8;
-  --arco-red-5: #f76560;
-  --arco-red-6: #f53f3f;
-  --arco-red-7: #cb2634;
-  --arco-gold-1: #fffce8;
-  --arco-gold-5: #f9cc45;
-  --arco-gold-6: #f7ba1e;
-  --arco-cyan-1: #e8fffb;
-  --arco-cyan-6: #14c9c9;
-  --arco-purple-1: #f5e8ff;
-  --arco-purple-6: #722ed1;
+  --arco-green-1: #e8f5f0;
+  --arco-green-5: #2cc97f;
+  --arco-green-6: #00c851;
+  --arco-green-7: #009e3f;
+  --arco-orange-1: #fff5ec;
+  --arco-orange-5: #ff9c33;
+  --arco-orange-6: #ff7d02;
+  --arco-orange-7: #d85f00;
+  --arco-red-1: #fff0ee;
+  --arco-red-5: #f86562;
+  --arco-red-6: #f54640;
+  --arco-red-7: #cb2d3a;
+  --arco-gold-1: #fffef0;
+  --arco-gold-5: #fac848;
+  --arco-gold-6: #f8c125;
+  --arco-cyan-1: #e8fffe;
+  --arco-cyan-6: #18d0d8;
+  --arco-purple-1: #f7e8ff;
+  --arco-purple-6: #793ee0;
 
-  /* Arco elevation - flat by default, only overlays lift */
-  --arco-shadow-1: 0 1px 2px 0 rgb(29 33 41 / 4%);
-  --arco-shadow-2: 0 4px 10px 0 rgb(29 33 41 / 8%);
-  --arco-shadow-3: 0 8px 20px 0 rgb(29 33 41 / 12%);
+  /* Arco elevation — refined shadow system */
+  --arco-shadow-1: 0 1px 2px 0 rgb(26 35 50 / 6%);
+  --arco-shadow-2: 0 4px 12px 0 rgb(26 35 50 / 10%);
+  --arco-shadow-3: 0 12px 32px 0 rgb(26 35 50 / 16%);
 
-  /* Arco border radius stack */
+  /* Arco border radius stack — 4px base, Arco standard */
   --radius: 0.25rem;
 
   /* Arco typography stack */
@@ -96,61 +96,61 @@ For commercial licensing, please contact support@quantumnous.com
     'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial,
     sans-serif;
 
-  /* Surfaces */
+  /* Surfaces — warm, inviting enterprise aesthetic */
   --canvas: var(--arco-gray-1);
-  --background: #ffffff;
+  --background: #fafcfd;
   --foreground: var(--arco-gray-10);
   --card: #ffffff;
   --card-foreground: var(--arco-gray-10);
   --popover: #ffffff;
   --popover-foreground: var(--arco-gray-10);
 
-  /* Brand */
-  --primary: var(--arco-blue-6);
+  /* Brand — deep teal-green for premium feel */
+  --primary: var(--arco-teal-6);
   --primary-foreground: #ffffff;
   --secondary: var(--arco-gray-2);
   --secondary-foreground: var(--arco-gray-10);
   --muted: var(--arco-gray-2);
   --muted-foreground: var(--arco-gray-7);
-  --accent: var(--arco-gray-2);
-  --accent-foreground: var(--arco-gray-10);
+  --accent: var(--arco-teal-1);
+  --accent-foreground: var(--arco-teal-7);
 
-  /* Functional */
+  /* Functional — refined palette */
   --destructive: var(--arco-red-6);
   --destructive-foreground: #ffffff;
   --success: var(--arco-green-6);
   --success-foreground: #ffffff;
   --warning: var(--arco-orange-6);
   --warning-foreground: #ffffff;
-  --info: var(--arco-blue-6);
+  --info: var(--arco-teal-6);
   --info-foreground: #ffffff;
   --neutral: var(--arco-gray-6);
   --neutral-foreground: #ffffff;
 
-  /* Lines */
+  /* Lines — crisp, modern contrast */
   --border: var(--arco-gray-3);
   --input: var(--arco-gray-4);
-  --ring: var(--arco-blue-6);
+  --ring: var(--arco-teal-6);
 
-  /* Data visualisation — Arco chart palette */
-  --chart-1: var(--arco-blue-6);
+  /* Data visualisation — enterprise color palette */
+  --chart-1: var(--arco-teal-6);
   --chart-2: var(--arco-cyan-6);
   --chart-3: var(--arco-purple-6);
   --chart-4: var(--arco-gold-6);
   --chart-5: var(--arco-green-6);
-  --overview-accent-1: var(--arco-blue-6);
+  --overview-accent-1: var(--arco-teal-6);
   --overview-accent-2: var(--arco-cyan-6);
   --overview-accent-3: var(--arco-purple-6);
 
-  /* Sidebar — Arco Pro keeps the sider white with a hairline split */
+  /* Sidebar — clean, professional */
   --sidebar: #ffffff;
   --sidebar-foreground: var(--arco-gray-8);
-  --sidebar-primary: var(--arco-blue-6);
+  --sidebar-primary: var(--arco-teal-6);
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: var(--arco-blue-1);
-  --sidebar-accent-foreground: var(--arco-blue-6);
+  --sidebar-accent: var(--arco-teal-1);
+  --sidebar-accent-foreground: var(--arco-teal-6);
   --sidebar-border: var(--arco-gray-3);
-  --sidebar-ring: var(--arco-blue-6);
+  --sidebar-ring: var(--arco-teal-6);
 
   /* Feedback + tables */
   --skeleton-base: var(--arco-gray-2);
@@ -164,27 +164,27 @@ For commercial licensing, please contact support@quantumnous.com
 }
 
 .dark {
-  --arco-shadow-1: 0 1px 2px 0 rgb(0 0 0 / 32%);
-  --arco-shadow-2: 0 4px 10px 0 rgb(0 0 0 / 40%);
-  --arco-shadow-3: 0 8px 20px 0 rgb(0 0 0 / 48%);
+  --arco-shadow-1: 0 1px 2px 0 rgb(0 0 0 / 40%);
+  --arco-shadow-2: 0 4px 12px 0 rgb(0 0 0 / 50%);
+  --arco-shadow-3: 0 12px 32px 0 rgb(0 0 0 / 60%);
 
-  /* Arco dark surfaces: 1 = canvas, 2 = raised, 3 = overlay */
-  --canvas: #17171a;
-  --background: #17171a;
-  --foreground: #f2f3f5;
-  --card: #232324;
-  --card-foreground: #f2f3f5;
-  --popover: #2a2a2b;
-  --popover-foreground: #f2f3f5;
+  /* Arco dark surfaces — premium dark mode */
+  --canvas: #121319;
+  --background: #0f1319;
+  --foreground: #f0f1f3;
+  --card: #1f2630;
+  --card-foreground: #f0f1f3;
+  --popover: #2a3340;
+  --popover-foreground: #f0f1f3;
 
-  --primary: #3c7eff;
-  --primary-foreground: #ffffff;
-  --secondary: #2a2a2b;
-  --secondary-foreground: #f2f3f5;
-  --muted: #2a2a2b;
-  --muted-foreground: #a9aeb8;
-  --accent: #2a2a2b;
-  --accent-foreground: #f2f3f5;
+  --primary: #2ebc77;
+  --primary-foreground: #0f1319;
+  --secondary: #2a3340;
+  --secondary-foreground: #f0f1f3;
+  --muted: #2a3340;
+  --muted-foreground: #b0b6bf;
+  --accent: #1f4d3d;
+  --accent-foreground: #5fd9b8;
 
   --destructive: var(--arco-red-5);
   --destructive-foreground: #ffffff;
@@ -192,48 +192,48 @@ For commercial licensing, please contact support@quantumnous.com
   --success-foreground: #ffffff;
   --warning: var(--arco-orange-5);
   --warning-foreground: #ffffff;
-  --info: #4080ff;
+  --info: #2ebc77;
   --info-foreground: #ffffff;
-  --neutral: #a9aeb8;
-  --neutral-foreground: #17171a;
+  --neutral: #b0b6bf;
+  --neutral-foreground: #0f1319;
 
-  --border: #333335;
-  --input: #484849;
-  --ring: #3c7eff;
+  --border: #2a3340;
+  --input: #3a4555;
+  --ring: #2ebc77;
 
-  --chart-1: #4080ff;
-  --chart-2: #33d1c9;
-  --chart-3: #8d4eda;
-  --chart-4: #f9cc45;
-  --chart-5: #23c343;
-  --overview-accent-1: #4080ff;
-  --overview-accent-2: #33d1c9;
-  --overview-accent-3: #8d4eda;
+  --chart-1: #2ebc77;
+  --chart-2: #22d3ee;
+  --chart-3: #a78bfa;
+  --chart-4: #fbbf24;
+  --chart-5: #34d399;
+  --overview-accent-1: #2ebc77;
+  --overview-accent-2: #22d3ee;
+  --overview-accent-3: #a78bfa;
 
-  --sidebar: #232324;
-  --sidebar-foreground: #c9cdd4;
-  --sidebar-primary: #3c7eff;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #1d3571;
-  --sidebar-accent-foreground: #94bfff;
-  --sidebar-border: #333335;
-  --sidebar-ring: #3c7eff;
+  --sidebar: #1f2630;
+  --sidebar-foreground: #d0d6df;
+  --sidebar-primary: #2ebc77;
+  --sidebar-primary-foreground: #0f1319;
+  --sidebar-accent: #1f4d3d;
+  --sidebar-accent-foreground: #5fd9b8;
+  --sidebar-border: #2a3340;
+  --sidebar-ring: #2ebc77;
 
-  --skeleton-base: #2a2a2b;
-  --skeleton-highlight: #333335;
-  --table-row: #232324;
-  --table-header: #2a2a2b;
-  --table-header-hover: #333335;
-  --table-disabled: #1f1f20;
-  --table-disabled-hover: #2a2a2b;
-  --table-disabled-border: #3f3f42;
+  --skeleton-base: #2a3340;
+  --skeleton-highlight: #3a4555;
+  --table-row: #1f2630;
+  --table-header: #2a3340;
+  --table-header-hover: #3a4555;
+  --table-disabled: #19202a;
+  --table-disabled-hover: #2a3340;
+  --table-disabled-border: #3a4555;
 }
 
 /* Arco renders primary text on tinted fills with the 7th step of the ramp,
- * which keeps labels legible on blue-1 / green-1 surfaces in light mode. */
+ * which keeps labels legible on teal-1 / green-1 surfaces in light mode. */
 :root:not(.dark) {
   --arco-text-on-tint: var(--arco-gray-10);
 }
 .dark {
-  --arco-text-on-tint: #f2f3f5;
+  --arco-text-on-tint: #f0f1f3;
 }
