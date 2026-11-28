@@ -1,6 +1,7 @@
 package model
 
 import (
+	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
 )
 
@@ -130,4 +131,18 @@ func ListTeamLedger(teamId int, startIdx int, num int) ([]*TeamQuotaLedger, int6
 		return nil, 0, err
 	}
 	return ledger, total, nil
+}
+
+// ListExpiringTeamSubscriptions returns running subscriptions that end within
+// the given number of seconds, for the expiry reminder task (§11.1).
+func ListExpiringTeamSubscriptions(withinSeconds int64) ([]*TeamSubscription, error) {
+	if withinSeconds <= 0 {
+		withinSeconds = 7 * 24 * 3600
+	}
+	now := common.GetTimestamp()
+	var subs []*TeamSubscription
+	err := DB.Where("status = ? AND end_time > ? AND end_time <= ?",
+		TeamSubscriptionStatusActive, now, now+withinSeconds).
+		Order("id").Find(&subs).Error
+	return subs, err
 }

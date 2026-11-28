@@ -5,6 +5,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -135,6 +136,7 @@ func PurchaseTeamSeats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	service.NotifyTeamPurchase(userId, fmt.Sprintf("%s: %d seats, $%.2f", runtime.Team.Name, req.Seats, money))
 	common.ApiSuccess(c, gin.H{"money": money})
 }
 
@@ -157,6 +159,7 @@ func RenewTeamSubscription(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	service.NotifyTeamPurchase(userId, fmt.Sprintf("%s renewal: $%.2f", runtime.Team.Name, money))
 	common.ApiSuccess(c, gin.H{"money": money})
 }
 
@@ -195,6 +198,7 @@ func PurchaseTeamPack(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	service.NotifyTeamPurchase(userId, fmt.Sprintf("%s add-on pack #%d", runtime.Team.Name, req.PackId))
 	common.ApiSuccess(c, nil)
 }
 

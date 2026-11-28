@@ -3,6 +3,7 @@ package controller
 import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -64,6 +65,7 @@ func CreateTeamInvitation(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
+		service.NotifyTeamInvitation(invitation.InviteeUserId, runtime.Team.Name)
 		common.ApiSuccess(c, gin.H{"invitation": maskTeamInvitation(invitation)})
 	case model.TeamInvitationModeLink:
 		invitation, rawToken, err := model.CreateTeamLinkInvitation(
@@ -136,6 +138,12 @@ func AcceptTeamInvitation(c *gin.Context) {
 	if err := model.AcceptTeamInvitation(userId, invitationId); err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	// 通知团队所有者（§11.1）：邀请接受后触发，失败不影响业务。
+	if invitation, err := model.GetTeamInvitationById(0, invitationId); err == nil {
+		if team, err := model.GetTeamById(invitation.TeamId); err == nil {
+			service.NotifyTeamMemberJoined(team.OwnerId, c.GetString("username"), team.Name)
+		}
 	}
 	common.ApiSuccess(c, nil)
 }
