@@ -242,6 +242,8 @@ func SetApiRouter(router *gin.Engine) {
 
 			teamRoute.GET("/seats", controller.ListTeamSeats)
 			teamRoute.POST("/seats/:id/assign", middleware.CriticalRateLimit(), controller.AssignSeat)
+			teamRoute.POST("/seats/:id/allocation", middleware.CriticalRateLimit(), controller.AdjustSeatAllocation)
+			teamRoute.POST("/members/:id/base_limit", middleware.CriticalRateLimit(), controller.SetMemberBaseLimit)
 
 			// Purchase, renewal and add-on packs (§9.2).
 			teamRoute.GET("/subscription", controller.GetTeamSubscription)
