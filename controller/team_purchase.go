@@ -63,6 +63,57 @@ func GetTeamSubscription(c *gin.Context) {
 	})
 }
 
+// AdjustSeatAllocation updates an active seat's allocation within its grant
+// (§9.2 POST /api/team/seats/:id/allocation, manage_billing).
+func AdjustSeatAllocation(c *gin.Context) {
+	runtime, ok := requireTeamCapability(c, model.TeamCapabilityManageBilling)
+	if !ok {
+		return
+	}
+	seatId, ok := parseTeamIdParam(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		Quota int64 `json:"quota"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if err := model.AdjustTeamSeatAllocation(runtime.Team.Id, seatId, req.Quota, runtime.Member.UserId); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, nil)
+}
+
+// SetMemberBaseLimit updates a member's base quota cap (§9.2 PATCH member,
+// manage_billing path). The generic member PATCH already supports it; this
+// endpoint exists for the usage view's quota button (§10.2).
+func SetMemberBaseLimit(c *gin.Context) {
+	runtime, ok := requireTeamCapability(c, model.TeamCapabilityManageBilling)
+	if !ok {
+		return
+	}
+	memberId, ok := parseTeamIdParam(c)
+	if !ok {
+		return
+	}
+	var req struct {
+		BaseLimit int64 `json:"base_limit"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if err := model.SetTeamMemberBaseLimit(runtime.Team.Id, memberId, req.BaseLimit, runtime.Member.UserId); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, nil)
+}
+
 func PurchaseTeamSeats(c *gin.Context) {
 	if !requirePaymentCompliance(c) {
 		return

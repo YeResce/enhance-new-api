@@ -174,6 +174,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/team/join-requests/:id/reject":  accessTokenSessionRule,
 	"GET /api/team/seats":                      accessTokenScopeRule("wallet:read"),
 	"POST /api/team/seats/:id/assign":          accessTokenSessionRule,
+	"POST /api/team/seats/:id/allocation":      accessTokenSessionRule,
+	"POST /api/team/members/:id/base_limit":    accessTokenSessionRule,
 	"GET /api/team/subscription":               accessTokenScopeRule("wallet:read"),
 	"POST /api/team/seats/purchase":            accessTokenSessionRule,
 	"POST /api/team/subscription/renew":        accessTokenSessionRule,
