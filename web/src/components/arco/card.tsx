@@ -64,7 +64,7 @@ export function ArcoCard(props: ArcoCardProps) {
   return (
     <section
       className={cn(
-        'bg-card text-card-foreground flex min-w-0 flex-col overflow-hidden rounded-lg border shadow-[var(--arco-shadow-1)]',
+        'bg-card text-card-foreground flex min-w-0 flex-col overflow-hidden rounded-md border border-border shadow-[var(--arco-shadow-1)]',
         hoverable && 'hover:border-primary/40',
         className
       )}

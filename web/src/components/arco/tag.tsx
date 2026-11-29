@@ -69,7 +69,7 @@ export function ArcoTag(props: ArcoTagProps) {
   return (
     <span
       className={cn(
-        'inline-flex h-5 max-w-full shrink-0 items-center gap-1 rounded-sm px-1.5 text-xs leading-none font-medium',
+        'inline-flex h-5 max-w-full shrink-0 items-center gap-1 rounded-sm border border-transparent px-1.5 text-xs leading-none font-medium',
         TONE_CLASSES[tone],
         props.className
       )}

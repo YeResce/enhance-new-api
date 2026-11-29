@@ -49,7 +49,7 @@ export function ArcoSegmented<T extends string>(props: ArcoSegmentedProps<T>) {
       role='group'
       aria-label={props.label}
       className={cn(
-        'bg-muted inline-flex shrink-0 items-center gap-0.5 rounded-sm p-0.5',
+        'bg-muted inline-flex shrink-0 items-center gap-0.5 rounded-sm border border-border p-0.5',
         props.className
       )}
     >
