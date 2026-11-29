@@ -21,6 +21,7 @@ import {
   Box,
   ClipboardList,
   CreditCard,
+  Crown,
   FileText,
   FlaskConical,
   Key,
@@ -118,6 +119,11 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Wallet'),
             url: '/wallet',
             icon: Wallet,
+          },
+          {
+            title: t('Subscription Management'),
+            url: '/my-subscriptions',
+            icon: Crown,
           },
           {
             title: t('Bills'),

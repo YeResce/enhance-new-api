@@ -125,6 +125,11 @@ export function SidebarModulesCard() {
           description: t('Balance and top-up management'),
         },
         {
+          key: 'subscription',
+          title: t('Subscription Management'),
+          description: t('Personal subscription management'),
+        },
+        {
           key: 'bill',
           title: t('Bills'),
           description: t('View bills and payment history'),

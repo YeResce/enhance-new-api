@@ -95,7 +95,12 @@ function sidebarFor(admin?: object, user?: object, canConfigure = true) {
 }
 
 describe('security sidebar visibility', () => {
-  it('old configurations show Security & Access immediately after Profile and keep API Keys', () => {
+  it('legacy settings show Subscription Management by default in the personal navigation order', () => {
+    const legacyAdminConfig = parseSidebarModulesAdmin(
+      JSON.stringify({ personal: { enabled: true, topup: true } })
+    )
+    expect(legacyAdminConfig.personal.subscription).toBe(true)
+
     const { result } = sidebarFor(
       { personal: { enabled: true, personal: true, topup: true } },
       { personal: { enabled: true, personal: true } }
@@ -104,13 +109,34 @@ describe('security sidebar visibility', () => {
       result.current
         .find((group) => group.id === 'personal')
         ?.items.map((item) => item.title)
-    ).toEqual(['Wallet', 'Bills', 'Team', 'Profile', 'Security & Access'])
+    ).toEqual([
+      'Wallet',
+      'Subscription Management',
+      'Bills',
+      'Team',
+      'Profile',
+      'Security & Access',
+    ])
     expect(
       result.current
         .flatMap((group) => group.items)
         .some((item) => item.title === 'API Keys')
     ).toBe(true)
   })
+  it.each([
+    [{ personal: { enabled: true, subscription: false } }, undefined],
+    [undefined, { personal: { enabled: true, subscription: false } }],
+  ])(
+    'admin or user settings can hide Subscription Management (%j, %j)',
+    (admin, user) => {
+      const { result } = sidebarFor(admin, user)
+      expect(
+        result.current
+          .flatMap((group) => group.items)
+          .some((item) => item.title === 'Subscription Management')
+      ).toBe(false)
+    }
+  )
   it('disabling the bill module hides the Bills entry but keeps Wallet', () => {
     const { result } = sidebarFor({ personal: { enabled: true, bill: false } })
     const titles = result.current

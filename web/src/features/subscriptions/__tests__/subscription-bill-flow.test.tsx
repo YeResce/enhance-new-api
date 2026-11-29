@@ -24,14 +24,14 @@ import {
   Outlet,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider, initReactI18next } from 'react-i18next'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { SubscriptionPlansCard } from '@/features/wallet/components/subscription-plans-card'
+import { MySubscriptions } from '@/features/subscriptions/my-subscriptions'
 import en from '@/i18n/locales/en.json'
 import { api } from '@/lib/api'
 
@@ -40,18 +40,27 @@ const i18n = createInstance()
 const plan = {
   id: 42,
   title: 'Pro Plan',
-  subtitle: '',
-  price_amount: 9.99,
-  currency: 'USD',
-  duration_unit: 'month',
-  duration_value: 1,
-  quota_reset_period: 'never',
-  enabled: true,
-  sort_order: 0,
-  allow_balance_pay: true,
-  allow_wallet_overflow: true,
-  max_purchase_per_user: 0,
   total_amount: 5_000_000,
+}
+
+const activeSubscription = {
+  id: 77,
+  plan_id: plan.id,
+  status: 'active',
+  end_time: Math.floor(Date.now() / 1000) + 7 * 86400,
+  amount_total: plan.total_amount,
+  amount_used: 500_000,
+  next_reset_time: 0,
+}
+
+const expiredSubscription = {
+  id: 78,
+  plan_id: plan.id,
+  status: 'expired',
+  end_time: Math.floor(Date.now() / 1000) - 86400,
+  amount_total: plan.total_amount,
+  amount_used: plan.total_amount,
+  next_reset_time: 0,
 }
 
 beforeEach(async () => {
@@ -64,11 +73,11 @@ beforeEach(async () => {
   })
 })
 
-function BillMarker() {
-  return <div>BILL PAGE</div>
-}
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
-async function renderCard() {
+async function renderPage() {
   const rootRoute = createRootRoute({ component: () => <Outlet /> })
   const indexRoute = createRoute({
     getParentRoute: () => rootRoute,
@@ -76,28 +85,73 @@ async function renderCard() {
     component: () => (
       <I18nextProvider i18n={i18n}>
         <TooltipProvider>
-          <SubscriptionPlansCard />
+          <MySubscriptions />
         </TooltipProvider>
       </I18nextProvider>
     ),
   })
-  const billRoute = createRoute({
-    getParentRoute: () => rootRoute,
-    path: '/bills/$billId',
-    component: BillMarker,
-  })
   const router = createRouter({
-    routeTree: rootRoute.addChildren([indexRoute, billRoute]),
+    routeTree: rootRoute.addChildren([indexRoute]),
     history: createMemoryHistory({ initialEntries: ['/'] }),
   })
   await router.load()
   render(<RouterProvider router={router} />)
 }
 
-it('creates a subscription bill and navigates to its detail page', async () => {
+it('shows active subscriptions without exposing plan purchases', async () => {
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     if (url === '/api/subscription/plans') {
       return { data: { success: true, data: [{ plan }] } }
+    }
+    if (url === '/api/subscription/self') {
+      return {
+        data: {
+          success: true,
+          data: {
+            billing_preference: 'subscription_first',
+            subscriptions: [{ subscription: activeSubscription }],
+            all_subscriptions: [
+              { subscription: activeSubscription },
+              { subscription: expiredSubscription },
+            ],
+          },
+        },
+      }
+    }
+    return { data: { success: true, data: null } }
+  })
+  await renderPage()
+  expect(await screen.findByText('Pro Plan · Subscription #77')).toBeVisible()
+  expect(
+    screen.getByRole('heading', { name: 'Subscription Management' })
+  ).toBeVisible()
+  expect(screen.getByText('Subscriptions')).toBeVisible()
+  expect(screen.getByText('Billing Preference')).toBeVisible()
+  expect(screen.getByText('Active')).toBeVisible()
+  expect(screen.getByRole('tab', { name: 'Active (1)' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  expect(
+    screen.queryByText('Pro Plan · Subscription #78')
+  ).not.toBeInTheDocument()
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('tab', { name: 'History (1)' }))
+  expect(await screen.findByText('Pro Plan · Subscription #78')).toBeVisible()
+  expect(screen.getByText('Expired')).toBeVisible()
+  expect(
+    screen.queryByText('Pro Plan · Subscription #77')
+  ).not.toBeInTheDocument()
+  expect(screen.queryByText('Subscription Plans')).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Subscribe Now' })
+  ).not.toBeInTheDocument()
+})
+
+it('shows the empty subscription state without a plan purchase entry', async () => {
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/subscription/plans') {
+      return { data: { success: true, data: [] } }
     }
     if (url === '/api/subscription/self') {
       return {
@@ -113,16 +167,13 @@ it('creates a subscription bill and navigates to its detail page', async () => {
     }
     return { data: { success: true, data: null } }
   })
-  const post = vi.spyOn(api, 'post').mockResolvedValue({
-    data: { success: true, data: { trade_no: 'BILLSUB42' } },
-  })
 
-  const user = userEvent.setup()
-  await renderCard()
-  await user.click(await screen.findByRole('button', { name: 'Subscribe Now' }))
+  await renderPage()
 
-  await waitFor(() => expect(post).toHaveBeenCalled())
-  expect(post.mock.calls[0][0]).toBe('/api/bill')
-  expect(post.mock.calls[0][1]).toEqual({ plan_id: 42 })
-  expect(await screen.findByText('BILL PAGE')).toBeVisible()
+  expect(await screen.findByText('No active subscription')).toBeVisible()
+  expect(screen.getByText('Billing Preference')).toBeVisible()
+  expect(screen.queryByText('No plans available')).not.toBeInTheDocument()
+  expect(
+    screen.queryByText('Subscribe to a plan for model access')
+  ).not.toBeInTheDocument()
 })
