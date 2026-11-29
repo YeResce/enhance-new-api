@@ -19,18 +19,26 @@ For commercial licensing, please contact support@quantumnous.com
 import type { Table as TanstackTable } from '@tanstack/react-table'
 import type * as React from 'react'
 
-import { isContentSizedColumn } from './content-sized-columns'
+/**
+ * Smallest readable column width used as the table's overflow guard.
+ *
+ * Column definitions still decide the *proportion* of the available width
+ * (the colgroup emits percentages), but the table no longer demands its raw
+ * column-size total. At that total every data table forced a horizontal
+ * scrollbar even on a 1440px screen, which hid columns the user never asked
+ * to hide. The guard keeps that scroll behaviour only for genuinely narrow
+ * viewports, where squeezing below ~76px per column would make values
+ * unreadable.
+ */
+const MIN_COLUMN_WIDTH_PX = 76
 
 export function getTableSizeStyle<TData>(
   table: TanstackTable<TData>
 ): React.CSSProperties {
-  const width = table
-    .getVisibleLeafColumns()
-    .filter((column) => !isContentSizedColumn(column.id))
-    .reduce((total, column) => total + column.getSize(), 0)
+  const columnCount = table.getVisibleLeafColumns().length
 
   return {
-    minWidth: `max(100%, ${width}px)`,
+    minWidth: `max(100%, ${columnCount * MIN_COLUMN_WIDTH_PX}px)`,
     tableLayout: 'auto',
     width: '100%',
   }

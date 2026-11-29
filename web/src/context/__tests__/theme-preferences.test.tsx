@@ -33,7 +33,7 @@ const savedPreferences = {
   'newapi:theme:v1:font': 'serif',
   'newapi:theme:v1:radius': 'lg',
   'newapi:theme:v1:scale': 'sm',
-  'newapi:theme:v1:content-layout': 'centered',
+  'newapi:theme:v1:content-layout': 'full',
 }
 
 function ThemeControls() {
@@ -66,7 +66,7 @@ function ThemeControls() {
           customization.setFont('serif')
           customization.setRadius('lg')
           customization.setScale('sm')
-          customization.setContentLayout('centered')
+          customization.setContentLayout('full')
         }}
       >
         Customize
@@ -129,7 +129,10 @@ describe('theme preference persistence', () => {
     expect(document.body).toHaveAttribute('data-theme-font', 'system')
     expect(document.body).not.toHaveAttribute('data-theme-radius')
     expect(document.body).not.toHaveAttribute('data-theme-scale')
-    expect(document.body).toHaveAttribute('data-theme-content-layout', 'full')
+    expect(document.body).toHaveAttribute(
+      'data-theme-content-layout',
+      'centered'
+    )
   })
 
   it('restores all customized preferences after remounting without writing cookies', async () => {
@@ -146,10 +149,7 @@ describe('theme preference persistence', () => {
     expect(document.body).toHaveAttribute('data-theme-font', 'serif')
     expect(document.body).toHaveAttribute('data-theme-radius', 'lg')
     expect(document.body).toHaveAttribute('data-theme-scale', 'sm')
-    expect(document.body).toHaveAttribute(
-      'data-theme-content-layout',
-      'centered'
-    )
+    expect(document.body).toHaveAttribute('data-theme-content-layout', 'full')
     for (const [key, value] of Object.entries(savedPreferences)) {
       expect(localStorage.getItem(key)).toBe(value)
     }
@@ -175,7 +175,10 @@ describe('theme preference persistence', () => {
     expect(document.body).toHaveAttribute('data-theme-font', 'system')
     expect(document.body).not.toHaveAttribute('data-theme-radius')
     expect(document.body).not.toHaveAttribute('data-theme-scale')
-    expect(document.body).toHaveAttribute('data-theme-content-layout', 'full')
+    expect(document.body).toHaveAttribute(
+      'data-theme-content-layout',
+      'centered'
+    )
     for (const key of Object.keys(savedPreferences)) {
       expect(localStorage.getItem(key)).toBeNull()
     }
@@ -197,7 +200,10 @@ describe('theme preference persistence', () => {
       expect(document.body).toHaveAttribute('data-theme-font', 'system')
       expect(document.body).not.toHaveAttribute('data-theme-radius')
       expect(document.body).not.toHaveAttribute('data-theme-scale')
-      expect(document.body).toHaveAttribute('data-theme-content-layout', 'full')
+      expect(document.body).toHaveAttribute(
+        'data-theme-content-layout',
+        'centered'
+      )
     }
   )
 

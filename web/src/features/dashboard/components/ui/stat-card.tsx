@@ -118,7 +118,7 @@ function Sparkline(props: {
 
     return (
       <div
-        className={cn('flex h-8 items-end gap-[3px]', TONE_TEXT[props.tone])}
+        className={cn('flex h-7 items-end gap-[3px]', TONE_TEXT[props.tone])}
         aria-hidden='true'
       >
         {bars.map((bar) => (
@@ -136,11 +136,11 @@ function Sparkline(props: {
   }
 
   const paths = buildLineSparkline(sanitized)
-  if (!paths) return <div className='h-8' aria-hidden='true' />
+  if (!paths) return <div className='h-7' aria-hidden='true' />
 
   return (
     <div
-      className={cn('h-8 overflow-hidden', TONE_TEXT[props.tone])}
+      className={cn('h-7 overflow-hidden', TONE_TEXT[props.tone])}
       aria-hidden='true'
     >
       <svg
@@ -178,7 +178,7 @@ export function StatCard(props: StatCardProps) {
   const tone = props.tone ?? 'primary'
 
   return (
-    <ArcoCard hoverable bodyClassName='gap-2 p-4'>
+    <ArcoCard hoverable bodyClassName='gap-2 p-3.5'>
       <div className='flex items-start justify-between gap-2'>
         <div className='flex min-w-0 flex-col gap-1.5'>
           <span className='text-muted-foreground truncate text-xs leading-4 font-medium'>
@@ -187,19 +187,19 @@ export function StatCard(props: StatCardProps) {
           {props.loading ? (
             <Skeleton className='h-8 w-24' />
           ) : (
-            <span className='text-foreground truncate text-2xl leading-8 font-semibold tabular-nums'>
+            <span className='text-foreground truncate text-[1.375rem] leading-7 font-semibold tabular-nums'>
               {props.value}
             </span>
           )}
         </div>
         <span
           className={cn(
-            'flex size-9 shrink-0 items-center justify-center rounded-md',
+            'flex size-8 shrink-0 items-center justify-center rounded-md',
             TONE_TILE[tone]
           )}
           aria-hidden='true'
         >
-          <Icon className='size-4.5' />
+          <Icon className='size-4' />
         </span>
       </div>
 

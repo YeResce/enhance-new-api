@@ -68,7 +68,7 @@ describe('channel health layout', () => {
     expect(within(options).queryByRole('switch')).not.toBeInTheDocument()
   })
 
-  it('marks every switch row as full width so it never shares a grid row with an input', () => {
+  it('pairs every switch row in its own half-width card instead of a full-width strip', () => {
     show()
     for (const name of [
       'Scheduled channel tests',
@@ -77,7 +77,7 @@ describe('channel health layout', () => {
     ]) {
       expect(formItemOf(screen.getByRole('switch', { name }))).toHaveAttribute(
         'data-settings-form-span',
-        'full'
+        'half'
       )
     }
   })

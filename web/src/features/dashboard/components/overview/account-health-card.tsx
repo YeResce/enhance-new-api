@@ -99,7 +99,7 @@ export function AccountHealthCard() {
         {trend.loading ? (
           <Skeleton className='h-8 w-32' />
         ) : (
-          <span className='text-[1.75rem] leading-9 font-semibold tabular-nums'>
+          <span className='text-2xl leading-8 font-semibold tabular-nums'>
             {formatQuota(remainQuota)}
           </span>
         )}
@@ -120,7 +120,7 @@ export function AccountHealthCard() {
       </div>
 
       <dl className='grid grid-cols-2 gap-2'>
-        <div className='bg-muted flex flex-col gap-1 rounded-md px-3 py-2.5'>
+        <div className='bg-muted flex flex-col gap-0.5 rounded-md px-3 py-2'>
           <dt className='text-muted-foreground text-xs leading-4'>
             {t('Last 24h usage')}
           </dt>
@@ -128,7 +128,7 @@ export function AccountHealthCard() {
             {last24hUsage}
           </dd>
         </div>
-        <div className='bg-muted flex flex-col gap-1 rounded-md px-3 py-2.5'>
+        <div className='bg-muted flex flex-col gap-0.5 rounded-md px-3 py-2'>
           <dt className='text-muted-foreground flex items-center gap-1 text-xs leading-4'>
             <Timer className='size-3 shrink-0' aria-hidden='true' />
             <span className='truncate'>{t('Runway')}</span>
