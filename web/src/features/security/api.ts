@@ -182,6 +182,56 @@ export interface TwoFASetupData {
   expires_at: number
 }
 
+export type IdentityVerificationType = 'personal' | 'enterprise'
+
+export interface IdentityVerificationStatus {
+  enabled: boolean
+  verified: boolean
+  types: IdentityVerificationType[]
+  restricted_actions: string[]
+  provider: string
+  verification_type?: IdentityVerificationType
+  name_masked?: string
+  id_number_masked?: string
+  enterprise_name_masked?: string
+  credit_code_masked?: string
+  verified_at?: number
+  locked_until?: number
+}
+
+export interface IdentityVerificationInput {
+  verification_type: IdentityVerificationType
+  real_name?: string
+  id_number?: string
+  enterprise_name?: string
+  credit_code?: string
+}
+
+export interface IdentityVerificationResult {
+  verified: boolean
+  verification_type: IdentityVerificationType
+  name_masked?: string
+  id_number_masked?: string
+  enterprise_name_masked?: string
+  credit_code_masked?: string
+  verified_at: number
+}
+
+export function getIdentityVerificationStatus(): Promise<IdentityVerificationStatus> {
+  return authResult(
+    api.get('/api/user/identity-verification', authRequestOptions)
+  )
+}
+
+export function submitIdentityVerification(
+  input: IdentityVerificationInput
+): Promise<IdentityVerificationResult> {
+  return authResult(
+    api.post('/api/user/identity-verification', input, authRequestOptions),
+    'Real-name verification failed. Check your information and try again.'
+  )
+}
+
 export function get2FAStatus(): Promise<TwoFAStatus> {
   return authResult(api.get('/api/user/2fa/status', authRequestOptions))
 }

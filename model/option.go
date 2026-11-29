@@ -252,6 +252,9 @@ func validateOptionValue(key string, value string) error {
 	if err := operation_setting.ValidateRegistrationAbuseOption(key, value); err != nil {
 		return err
 	}
+	if err := operation_setting.ValidateIdentityVerificationOption(key, value); err != nil {
+		return err
+	}
 	if err := operation_setting.ValidateInviteRewardOption(key, value); err != nil {
 		return err
 	}

@@ -39,6 +39,27 @@ export type UpdateOptionResponse = {
   message: string
 }
 
+export interface IdentityVerificationTestRequest {
+  verification_type: 'personal' | 'enterprise'
+  real_name?: string
+  id_number?: string
+  enterprise_name?: string
+  credit_code?: string
+}
+
+export interface IdentityVerificationTestResult {
+  matched: boolean
+  http_status: number
+  provider_message: string
+  request_id: string
+}
+
+export type IdentityVerificationTestResponse = {
+  success: boolean
+  message: string
+  data?: IdentityVerificationTestResult
+}
+
 export interface PasskeyDomainChange {
   rp_id: string
   legacy_rp_ids: string
@@ -410,7 +431,8 @@ export type OperationsSettings = {
 }
 
 export type SecuritySettings =
-  import('./security/registration-abuse-schema').RegistrationAbuseOptions & {
+  import('./security/registration-abuse-schema').RegistrationAbuseOptions &
+    import('./security/identity-verification-schema').IdentityVerificationOptions & {
     ModelRequestRateLimitEnabled: boolean
     ModelRequestRateLimitCount: number
     ModelRequestRateLimitSuccessCount: number

@@ -24,6 +24,7 @@ import { TokenLimitSection } from '../request-limits/token-limit-section'
 import type { SecuritySettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
 import { InviteRewardsManagement } from './invite-rewards-management'
+import { IdentityVerificationSection } from './identity-verification-section'
 import { RegistrationAbuseSection } from './registration-abuse-section'
 
 const SECURITY_SECTIONS = [
@@ -37,6 +38,13 @@ const SECURITY_SECTIONS = [
     titleKey: 'Registration protection',
     build: (settings: SecuritySettings) => (
       <RegistrationAbuseSection defaultValues={settings} />
+    ),
+  },
+  {
+    id: 'identity-verification',
+    titleKey: 'Real-name verification',
+    build: (settings: SecuritySettings) => (
+      <IdentityVerificationSection defaultValues={settings} />
     ),
   },
   {

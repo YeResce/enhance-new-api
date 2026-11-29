@@ -49,6 +49,7 @@ const STATUS_RELATED_KEYS = new Set([
   'passkey.origins',
   'QuotaRemindEnabled',
   'QuotaRemindThreshold',
+  'identity_verification_setting.enabled',
 ])
 
 export function useUpdateOption() {

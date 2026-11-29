@@ -54,6 +54,17 @@ export const userSchema = z.object({
   linux_do_id: z.string().optional(),
   status: userStatusSchema,
   role: userRoleSchema,
+  identity_verified: z.boolean().optional(),
+  identity_verification: z
+    .object({
+      verified: z.boolean(),
+      verification_type: z.string().optional(),
+      name_masked: z.string(),
+      id_number_masked: z.string(),
+      verified_at: z.number(),
+      provider: z.string(),
+    })
+    .optional(),
   created_at: z.number().optional(),
   updated_at: z.number().optional(),
   last_login_at: z.number().optional(),

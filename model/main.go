@@ -347,6 +347,7 @@ func migrateDB() error {
 		&RegistrationAbuseEvent{},
 		&RegistrationAbuseBlock{},
 		&RegistrationMailboxLock{},
+		&IdentityVerification{},
 		&UserSession{},
 		&AuthFlow{},
 		&ExternalIdentityClaim{},

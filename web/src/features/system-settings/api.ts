@@ -21,6 +21,8 @@ import { api } from '@/lib/api'
 import type {
   ConfirmPaymentComplianceResponse,
   FetchUpstreamRatiosRequest,
+  IdentityVerificationTestRequest,
+  IdentityVerificationTestResponse,
   LogCleanupTask,
   SystemOptionsResponse,
   SystemTaskListResponse,
@@ -62,6 +64,16 @@ export async function confirmPaymentCompliance() {
   const res = await api.post<ConfirmPaymentComplianceResponse>(
     '/api/option/payment_compliance',
     { confirmed: true }
+  )
+  return res.data
+}
+
+export async function testIdentityVerificationProvider(
+  request: IdentityVerificationTestRequest
+) {
+  const res = await api.post<IdentityVerificationTestResponse>(
+    '/api/option/identity_verification/test',
+    request
   )
   return res.data
 }

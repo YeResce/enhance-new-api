@@ -325,6 +325,8 @@ func handleOAuthLogin(c *gin.Context, provider oauth.Provider, oauthUser *oauth.
 			common.ApiErrorT(c, "New user registration has been disabled by administrator")
 		case *OAuthEmailAlreadyTakenError:
 			common.ApiErrorT(c, "Email address is already in use")
+		case *OAuthIdentityVerificationRequiredError:
+			common.ApiErrorT(c, "Registration requires real-name verification. Register with a username and password instead.")
 		case *OAuthLegacyBindingNotConfirmedError:
 			common.ApiErrorT(c, "This {{provider}} account cannot be linked to an existing account automatically, please sign in or register another way and then link {{provider}} in account settings", providerParams(provider.GetName()))
 		default:
@@ -531,6 +533,9 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 	if decision.Ineligible {
 		user.InviteEligibility = model.RegistrationIneligible
 	}
+	if service.IdentityVerificationRequiredForRegistration() {
+		return nil, nil, &OAuthIdentityVerificationRequiredError{}
+	}
 
 	// Use transaction to ensure user creation and OAuth binding are atomic
 	if genericProvider, ok := provider.(*oauth.GenericOAuthProvider); ok {
@@ -621,6 +626,15 @@ type OAuthEmailAlreadyTakenError struct{}
 
 func (e *OAuthEmailAlreadyTakenError) Error() string {
 	return "email is already in use"
+}
+
+// OAuthIdentityVerificationRequiredError reports that new OAuth accounts cannot
+// be created while registration requires real-name verification, because this
+// flow cannot collect a name and ID number.
+type OAuthIdentityVerificationRequiredError struct{}
+
+func (e *OAuthIdentityVerificationRequiredError) Error() string {
+	return "registration requires identity verification"
 }
 
 // OAuthLegacyBindingNotConfirmedError reports a legacy GitHub binding match that

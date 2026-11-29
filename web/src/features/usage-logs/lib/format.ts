@@ -472,6 +472,9 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'user.2fa_disable_self': 'Disabled two-factor authentication',
   'user.2fa_backup_codes': 'Regenerated two-factor backup codes',
   'user.security_verify': 'Completed security verification',
+  'user.identity_verify': 'Real-name verification',
+  'user.identity_verification_reset':
+    'Reset the real-name verification of user {{username}} (ID: {{id}})',
   'user.password_change': 'Account password change',
   'user.binding_start': 'Account binding request',
   'user.binding_bind': 'Account binding',
@@ -504,6 +507,8 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'option.passkey_domains_blocked':
     'Passkey domain change blocked: {{domains}}; affected {{known}}; unknown {{unknown}}',
   'option.passkey_domains_failed': 'Passkey domain update failed',
+  'option.identity_verification_test':
+    'Tested the identity verification provider (matched {{matched}}, HTTP {{http_status}})',
   'option.payment_compliance': 'Confirmed payment compliance',
   'option.reset_ratio': 'Reset model ratios',
   'option.clear_affinity_cache': 'Cleared channel affinity cache',

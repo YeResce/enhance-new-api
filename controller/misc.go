@@ -47,6 +47,7 @@ func GetStatus(c *gin.Context) {
 	defer common.OptionMapRWMutex.RUnlock()
 
 	legalSetting := system_setting.GetLegalSettings()
+	identitySetting := operation_setting.GetIdentityVerificationSetting()
 
 	data := gin.H{
 		"version":                     common.Version,
@@ -77,24 +78,27 @@ func GetStatus(c *gin.Context) {
 		"docs_link":                   operation_setting.GetGeneralSetting().DocsLink,
 		"quota_per_unit":              common.QuotaPerUnit,
 		// 兼容旧前端：保留 display_in_currency，同时提供新的 quota_display_type
-		"display_in_currency":           operation_setting.IsCurrencyDisplay(),
-		"quota_display_type":            operation_setting.GetQuotaDisplayType(),
-		"custom_currency_symbol":        operation_setting.GetGeneralSetting().CustomCurrencySymbol,
-		"custom_currency_exchange_rate": operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate,
-		"enable_batch_update":           common.BatchUpdateEnabled,
-		"enable_drawing":                common.DrawingEnabled,
-		"enable_task":                   common.TaskEnabled,
-		"enable_data_export":            common.DataExportEnabled,
-		"data_export_default_time":      common.DataExportDefaultTime,
-		"default_collapse_sidebar":      common.DefaultCollapseSidebar,
-		"mj_notify_enabled":             setting.MjNotifyEnabled,
-		"chats":                         setting.Chats,
-		"demo_site_enabled":             operation_setting.DemoSiteEnabled,
-		"self_use_mode_enabled":         operation_setting.SelfUseModeEnabled,
-		"register_enabled":              common.RegisterEnabled,
-		"password_login_enabled":        common.PasswordLoginEnabled,
-		"password_register_enabled":     common.PasswordRegisterEnabled,
-		"default_use_auto_group":        setting.DefaultUseAutoGroup,
+		"display_in_currency":                     operation_setting.IsCurrencyDisplay(),
+		"quota_display_type":                      operation_setting.GetQuotaDisplayType(),
+		"custom_currency_symbol":                  operation_setting.GetGeneralSetting().CustomCurrencySymbol,
+		"custom_currency_exchange_rate":           operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate,
+		"enable_batch_update":                     common.BatchUpdateEnabled,
+		"enable_drawing":                          common.DrawingEnabled,
+		"enable_task":                             common.TaskEnabled,
+		"enable_data_export":                      common.DataExportEnabled,
+		"data_export_default_time":                common.DataExportDefaultTime,
+		"default_collapse_sidebar":                common.DefaultCollapseSidebar,
+		"mj_notify_enabled":                       setting.MjNotifyEnabled,
+		"chats":                                   setting.Chats,
+		"demo_site_enabled":                       operation_setting.DemoSiteEnabled,
+		"self_use_mode_enabled":                   operation_setting.SelfUseModeEnabled,
+		"register_enabled":                        common.RegisterEnabled,
+		"identity_verification_enabled":           identitySetting.Enabled,
+		"identity_verification_register_required": identitySetting.RegistrationRequiresVerification(),
+		"identity_verification_actions":           identitySetting.RestrictedActions,
+		"password_login_enabled":                  common.PasswordLoginEnabled,
+		"password_register_enabled":               common.PasswordRegisterEnabled,
+		"default_use_auto_group":                  setting.DefaultUseAutoGroup,
 
 		"password_login_encryption_enabled": common.PasswordLoginEncryptionEnabled,
 

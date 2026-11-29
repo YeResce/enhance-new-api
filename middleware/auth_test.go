@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/golang-jwt/jwt/v5"
@@ -664,4 +665,58 @@ func TestApplyWebSocketSubprotocolAuthorizationReadsRepeatedHeaders(t *testing.T
 
 	assert.True(t, applyWebSocketSubprotocolAuthorization(header))
 	assert.Equal(t, "Bearer sk-later-field", header.Get("Authorization"))
+}
+
+func TestTokenAuthRequiresIdentityVerificationForAPIAccess(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	gin.SetMode(gin.TestMode)
+	setupDashboardAuthMiddlewareTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Token{}))
+	t.Setenv("LOG_SQL_DSN", "")
+	require.NoError(t, model.InitLogDB())
+
+	original := *operation_setting.GetIdentityVerificationSetting()
+	t.Cleanup(func() { *operation_setting.GetIdentityVerificationSetting() = original })
+	setting := operation_setting.GetIdentityVerificationSetting()
+	setting.Enabled = true
+	setting.RestrictedActions = []string{operation_setting.IdentityActionAPICall}
+
+	router := gin.New()
+	router.GET("/v1/chat/completions", TokenAuth(), func(c *gin.Context) { c.Status(http.StatusOK) })
+	request := func(key string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/v1/chat/completions", nil)
+		req.Header.Set("Authorization", "Bearer sk-"+key)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, req)
+		return response
+	}
+
+	user := createMiddlewarePATUser(t, "identity-gate-user", "identity-gate-pat")
+	key := "identitygate0123456789abcdefghijklmnopqrstuvwx"
+	require.NoError(t, model.DB.Create(&model.Token{
+		UserId: user.Id, Key: key, Name: "identity gate", Status: common.TokenStatusEnabled,
+		ExpiredTime: -1, UnlimitedQuota: true,
+	}).Error)
+
+	blocked := request(key)
+	assert.Equal(t, http.StatusForbidden, blocked.Code)
+	assert.Contains(t, blocked.Body.String(), "access_denied")
+
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", user.Id).Update("identity_verified", model.IdentityStatusVerified).Error)
+	assert.Equal(t, http.StatusOK, request(key).Code)
+
+	// Administrators stay exempt so an administrator cannot lock out the site.
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", user.Id).Updates(map[string]any{
+		"identity_verified": 0,
+		"role":              common.RoleAdminUser,
+	}).Error)
+	assert.Equal(t, http.StatusOK, request(key).Code)
+
+	// Disabling the feature restores access for ordinary users as well.
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", user.Id).Updates(map[string]any{
+		"identity_verified": 0,
+		"role":              common.RoleCommonUser,
+	}).Error)
+	setting.Enabled = false
+	assert.Equal(t, http.StatusOK, request(key).Code)
 }

@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { toast } from 'sonner'
 
+import { useIdentityVerificationGate } from '@/stores/identity-verification-store'
+
 import {
   getServerErrorMessage,
   getServerErrorSources,
@@ -41,6 +43,15 @@ export function handleServerError(
   const reported = sources.some((source) => reportedErrors.has(source))
   markServerErrorHandled(error)
   if (reported) return
+  const verificationRequired = sources.find(
+    (source) => source.code === 'IDENTITY_VERIFICATION_REQUIRED'
+  )
+  if (verificationRequired) {
+    const action = (verificationRequired.data as { action?: string } | undefined)
+      ?.action
+    useIdentityVerificationGate.getState().requestVerification(action)
+    return
+  }
   const message =
     presentation?.title || getServerErrorMessage(error, fallbackMessage)
   if (presentation?.description) {

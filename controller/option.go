@@ -111,6 +111,17 @@ func GetOptions(c *gin.Context) {
 	options = append(options, &model.Option{
 		Key: "ResendKeyConfigured", Value: strconv.FormatBool(strings.TrimSpace(common.OptionMap["ResendApiKey"]) != ""),
 	})
+	identitySetting := operation_setting.GetIdentityVerificationSetting()
+	options = append(options,
+		&model.Option{
+			Key:   "identity_verification_setting.api_key_configured",
+			Value: strconv.FormatBool(strings.TrimSpace(identitySetting.APIKey) != ""),
+		},
+		&model.Option{
+			Key:   "identity_verification_setting.sign_secret_configured",
+			Value: strconv.FormatBool(strings.TrimSpace(identitySetting.SignSecret) != ""),
+		},
+	)
 	common.OptionMapRWMutex.Unlock()
 	// Display the same effective expressions used by pricing and settlement,
 	// including built-in defaults absent from persisted administrator options.

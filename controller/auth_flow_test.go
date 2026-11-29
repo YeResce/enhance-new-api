@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1130,13 +1131,14 @@ func TestOAuthBindIgnoresLegacyGitHubUsernames(t *testing.T) {
 
 func setupRegistrationAbuseTest(t *testing.T) {
 	t.Helper()
-	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.UserSession{}, &model.InviteReward{}, &model.RegistrationAbuseEvent{}, &model.RegistrationAbuseBlock{}, &model.RegistrationMailboxLock{}, &model.Log{}, &model.AuditLog{})
+	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.UserSession{}, &model.InviteReward{}, &model.RegistrationAbuseEvent{}, &model.RegistrationAbuseBlock{}, &model.RegistrationMailboxLock{}, &model.Log{}, &model.AuditLog{}, &model.IdentityVerification{})
 	oldDB, oldLogDB := model.DB, model.LOG_DB
 	oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
 	oldRedis, oldRegister, oldPassword, oldEmail := common.RedisEnabled, common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled
 	oldToken, oldGlobal, oldSite, oldSecret := constant.GenerateDefaultToken, common.TurnstileCheckEnabled, common.TurnstileSiteKey, common.TurnstileSecretKey
 	oldNew, oldInviter, oldInvitee := common.QuotaForNewUser, common.QuotaForInviter, common.QuotaForInvitee
 	oldCfg := *operation_setting.GetRegistrationAbuseSetting()
+	oldIdentity := *operation_setting.GetIdentityVerificationSetting()
 	model.DB, model.LOG_DB = db, db
 	common.SetDatabaseTypes(dialect, dialect)
 	common.RedisEnabled, common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled = false, true, true, false
@@ -1154,6 +1156,7 @@ func setupRegistrationAbuseTest(t *testing.T) {
 		constant.GenerateDefaultToken, common.TurnstileCheckEnabled, common.TurnstileSiteKey, common.TurnstileSecretKey = oldToken, oldGlobal, oldSite, oldSecret
 		common.QuotaForNewUser, common.QuotaForInviter, common.QuotaForInvitee = oldNew, oldInviter, oldInvitee
 		*cfg = oldCfg
+		*operation_setting.GetIdentityVerificationSetting() = oldIdentity
 	})
 }
 
@@ -1657,4 +1660,180 @@ func TestOAuthRegistrationPersistsInviter(t *testing.T) {
 			assert.Equal(t, tc.want, stored.InviterId, "login must not reassign the inviter")
 		})
 	}
+}
+
+func TestRegistrationRequiresIdentityVerification(t *testing.T) {
+	setupRegistrationAbuseTest(t)
+	const validID = "11010519491231002X"
+	const rejectedID = "440524198001010013"
+	var providerCalls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		providerCalls.Add(1)
+		var payload struct {
+			IdNumber string `json:"id_number"`
+		}
+		if err := common.DecodeJson(request.Body, &payload); err != nil {
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if payload.IdNumber == validID {
+			_, _ = writer.Write([]byte(`{"code":"0000"}`))
+			return
+		}
+		_, _ = writer.Write([]byte(`{"code":"1001","message":"name or id mismatch"}`))
+	}))
+	defer provider.Close()
+
+	setting := operation_setting.GetIdentityVerificationSetting()
+	setting.Enabled = true
+	setting.RestrictedActions = []string{operation_setting.IdentityActionRegister}
+	setting.Endpoint = provider.URL
+	setting.ContentType = operation_setting.IdentityVerificationContentTypeJSON
+	setting.BodyTemplate = `{"name":"{{name}}","id_number":"{{id_number}}"}`
+	setting.Headers = "{}"
+	setting.SuccessPath = "code"
+	setting.SuccessValues = "0000"
+	setting.SignMode = operation_setting.IdentityVerificationSignModeNone
+	setting.TimeoutSeconds = 5
+
+	register := func(payload map[string]any) string {
+		body, err := common.Marshal(payload)
+		require.NoError(t, err)
+		response := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(response)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/register", strings.NewReader(string(body)))
+		ctx.Request.RemoteAddr = "192.0.2.60:1234"
+		ctx.Request.Header.Set("User-Agent", "Mozilla/5.0")
+		Register(ctx)
+		return response.Body.String()
+	}
+	basePayload := func(username string) map[string]any {
+		return map[string]any{"username": username, "password": "registration-password-2026"}
+	}
+	var count int64
+
+	body := register(basePayload("no-identity"))
+	assert.Contains(t, body, "Enter a valid real name and 18-digit ID number")
+	assert.Zero(t, providerCalls.Load())
+
+	invalid := basePayload("invalid-identity")
+	invalid["identity_real_name"] = "张三"
+	invalid["identity_id_number"] = "110105194912310021"
+	body = register(invalid)
+	assert.Contains(t, body, "Enter a valid real name and 18-digit ID number")
+	assert.Zero(t, providerCalls.Load())
+
+	rejected := basePayload("rejected-identity")
+	rejected["identity_real_name"] = "张三"
+	rejected["identity_id_number"] = rejectedID
+	body = register(rejected)
+	assert.Contains(t, body, "Real-name verification failed")
+	assert.Equal(t, int32(1), providerCalls.Load())
+	require.NoError(t, model.DB.Model(&model.User{}).Where("username = ?", "rejected-identity").Count(&count).Error)
+	assert.Zero(t, count)
+
+	verified := basePayload("verified-guest")
+	verified["identity_real_name"] = "张三"
+	verified["identity_id_number"] = validID
+	body = register(verified)
+	assert.Contains(t, body, `"success":true`)
+	var user model.User
+	require.NoError(t, model.DB.Where("username = ?", "verified-guest").First(&user).Error)
+	assert.Equal(t, model.IdentityStatusVerified, user.IdentityVerified)
+	record, err := model.GetIdentityVerification(user.Id)
+	require.NoError(t, err)
+	require.NotNil(t, record)
+	assert.Equal(t, "张*", record.NameMasked)
+	assert.Equal(t, "110***********002X", record.IdNumberMasked)
+	require.NotNil(t, record.IdNumberHash)
+	assert.NotContains(t, *record.IdNumberHash, validID)
+
+	duplicate := basePayload("duplicate-guest")
+	duplicate["identity_real_name"] = "张三"
+	duplicate["identity_id_number"] = validID
+	body = register(duplicate)
+	assert.Contains(t, body, "Real-name verification failed")
+	assert.Equal(t, int32(2), providerCalls.Load(), "a duplicate identity must be rejected before calling the provider")
+	require.NoError(t, model.DB.Model(&model.User{}).Where("username = ?", "duplicate-guest").Count(&count).Error)
+	assert.Zero(t, count)
+}
+
+func TestIdentityVerificationIsSingleUse(t *testing.T) {
+	setupRegistrationAbuseTest(t)
+	const validID = "11010519491231002X"
+	var providerCalls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		providerCalls.Add(1)
+		_, _ = writer.Write([]byte(`{"code":"0000"}`))
+	}))
+	defer provider.Close()
+
+	setting := operation_setting.GetIdentityVerificationSetting()
+	setting.Enabled = true
+	setting.PersonalEnabled = true
+	setting.Endpoint = provider.URL
+	setting.ContentType = operation_setting.IdentityVerificationContentTypeJSON
+	setting.BodyTemplate = `{"name":"{{name}}","id_number":"{{id_number}}"}`
+	setting.Headers = "{}"
+	setting.SuccessPath = "code"
+	setting.SuccessValues = "0000"
+	setting.SignMode = operation_setting.IdentityVerificationSignModeNone
+	setting.TimeoutSeconds = 5
+
+	user := model.User{Username: "verify-once", Password: "password-placeholder", Status: common.UserStatusEnabled, AffCode: "verify-once"}
+	require.NoError(t, model.DB.Create(&user).Error)
+
+	submit := func() string {
+		body, err := common.Marshal(map[string]any{
+			"verification_type": "personal", "real_name": "张三", "id_number": validID,
+		})
+		require.NoError(t, err)
+		response := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(response)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/identity-verification", strings.NewReader(string(body)))
+		ctx.Set("id", user.Id)
+		SubmitIdentityVerification(ctx)
+		return response.Body.String()
+	}
+
+	assert.Contains(t, submit(), `"success":true`)
+	var record model.IdentityVerification
+	require.NoError(t, model.DB.Where("user_id = ?", user.Id).First(&record).Error)
+	assert.Equal(t, model.IdentityStatusVerified, record.Status)
+	var reloaded model.User
+	require.NoError(t, model.DB.First(&reloaded, user.Id).Error)
+	assert.Equal(t, model.IdentityStatusVerified, reloaded.IdentityVerified)
+
+	second := submit()
+	assert.Contains(t, second, "already verified")
+	assert.Equal(t, int32(1), providerCalls.Load(), "a verified account must not call the provider again")
+}
+
+func TestIdentityVerificationStatusListsEnabledTypes(t *testing.T) {
+	setupRegistrationAbuseTest(t)
+	setting := operation_setting.GetIdentityVerificationSetting()
+	setting.Enabled = true
+	setting.PersonalEnabled = true
+	setting.EnterpriseEnabled = true
+	setting.RestrictedActions = []string{operation_setting.IdentityActionAPICall}
+
+	response := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(response)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/user/identity-verification", nil)
+	ctx.Set("id", 1)
+	GetIdentityVerificationStatus(ctx)
+
+	var body struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Enabled           bool     `json:"enabled"`
+			Types             []string `json:"types"`
+			RestrictedActions []string `json:"restricted_actions"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &body))
+	assert.True(t, body.Success)
+	assert.True(t, body.Data.Enabled)
+	assert.ElementsMatch(t, []string{"personal", "enterprise"}, body.Data.Types)
+	assert.Equal(t, []string{operation_setting.IdentityActionAPICall}, body.Data.RestrictedActions)
 }

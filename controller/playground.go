@@ -10,6 +10,8 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
 )
@@ -46,6 +48,11 @@ func Playground(c *gin.Context) {
 		return
 	}
 	userCache.WriteContext(c)
+
+	if service.IdentityVerificationRequired(userCache, operation_setting.IdentityActionAPICall) {
+		newAPIError = types.NewError(errors.New(i18n.T(c, i18n.MsgAuthIdentityVerificationRequired)), types.ErrorCodeAccessDenied, types.ErrOptionWithSkipRetry())
+		return
+	}
 
 	tempToken := &model.Token{
 		UserId: userId,

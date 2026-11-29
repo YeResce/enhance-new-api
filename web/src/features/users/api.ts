@@ -104,6 +104,19 @@ export async function getUser(id: number): Promise<ApiResponse<User>> {
 }
 
 /**
+ * Reset a user's real-name verification so the identity can be verified again.
+ */
+export async function resetUserIdentityVerification(
+  id: number
+): Promise<ApiResponse> {
+  const res = await api.post(
+    `/api/user/${id}/identity-verification/reset`,
+    null
+  )
+  return res.data
+}
+
+/**
  * Create a new user. Creating an administrator requires an
  * `admin.user.create` proof.
  */

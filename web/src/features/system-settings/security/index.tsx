@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { SettingsPage } from '../components/settings-page'
 import type { SecuritySettings } from '../types'
+import { identityVerificationDefaults } from './identity-verification-schema'
 import { registrationAbuseDefaults } from './registration-abuse-schema'
 import {
   SECURITY_DEFAULT_SECTION,
@@ -27,6 +28,7 @@ import {
 
 const defaultSecuritySettings: SecuritySettings = {
   ...registrationAbuseDefaults,
+  ...identityVerificationDefaults,
   ModelRequestRateLimitEnabled: false,
   ModelRequestRateLimitCount: 0,
   ModelRequestRateLimitSuccessCount: 1000,

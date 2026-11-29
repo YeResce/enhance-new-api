@@ -116,6 +116,8 @@ export function SignUpForm({
       email: '',
       password: '',
       confirmPassword: '',
+      identity_real_name: '',
+      identity_id_number: '',
     },
   })
   const passwordValue = useWatch({ control: form.control, name: 'password' })
@@ -126,6 +128,9 @@ export function SignUpForm({
 
   const emailValue = form.watch('email')
   const emailVerificationRequired = !!status?.email_verification
+  const identityVerificationRequired = Boolean(
+    status?.identity_verification_register_required
+  )
   const hasUserAgreement = Boolean(status?.user_agreement_enabled)
   const hasPrivacyPolicy = Boolean(status?.privacy_policy_enabled)
   const requiresLegalConsent = hasUserAgreement || hasPrivacyPolicy
@@ -185,6 +190,23 @@ export function SignUpForm({
 
     if (!validateTurnstile()) return
 
+    if (identityVerificationRequired) {
+      const realName = data.identity_real_name?.trim() ?? ''
+      const idNumber = data.identity_id_number?.trim() ?? ''
+      if (realName.length < 2) {
+        form.setError('identity_real_name', {
+          message: t('Enter your real name'),
+        })
+        return
+      }
+      if (!/^\d{17}[\dXx]$/.test(idNumber)) {
+        form.setError('identity_id_number', {
+          message: t('Enter a valid 18-digit ID number'),
+        })
+        return
+      }
+    }
+
     setIsLoading(true)
     try {
       const res = await register({
@@ -195,6 +217,14 @@ export function SignUpForm({
         aff_code: getAffiliateCode(),
         turnstile: turnstileToken,
         ...(await getRegistrationContext()),
+        ...(identityVerificationRequired
+          ? {
+              identity_real_name: data.identity_real_name?.trim(),
+              identity_id_number: data.identity_id_number
+                ?.trim()
+                .toUpperCase(),
+            }
+          : {}),
       })
 
       if (res.code === 'REGISTRATION_CHALLENGE_REQUIRED') {
@@ -409,6 +439,54 @@ export function SignUpForm({
                 {verificationCodeAction}
               </Button>
             </div>
+          </>
+        )}
+
+        {/* Identity verification section (required by administrator policy) */}
+        {identityVerificationRequired && (
+          <>
+            <div className='text-muted-foreground rounded-xl border p-3 text-xs'>
+              {t(
+                'This site requires real-name verification to create an account. Your name and ID number are sent to the configured provider and stored only in masked form.'
+              )}
+            </div>
+            <FormField
+              control={form.control}
+              name='identity_real_name'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Real name')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      placeholder={t('Enter your real name')}
+                      autoComplete='name'
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='identity_id_number'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('ID number')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      placeholder={t(
+                        '18-digit mainland China resident ID number'
+                      )}
+                      autoComplete='off'
+                      maxLength={18}
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
           </>
         )}
 

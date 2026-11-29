@@ -43,11 +43,14 @@ const status = {
   oauth_register_enabled: false,
 }
 
-async function renderRegistration() {
+let activeStatus: Record<string, unknown> = status
+
+async function renderRegistration(overrides: Record<string, unknown> = {}) {
+  activeStatus = { ...status, ...overrides }
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-  client.setQueryData(STATUS_QUERY_KEY, status)
+  client.setQueryData(STATUS_QUERY_KEY, activeStatus)
   const router = createRouter({
     routeTree: createRootRoute({ component: SignUpForm }),
     history: createMemoryHistory({ initialEntries: ['/'] }),
@@ -66,7 +69,7 @@ beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto)
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   vi.spyOn(api, 'get').mockImplementation(async (url) => ({
-    data: { success: true, data: url === '/api/status' ? status : {} },
+    data: { success: true, data: url === '/api/status' ? activeStatus : {} },
   }))
 })
 afterEach(() => {
@@ -146,8 +149,7 @@ test('a server challenge displays Turnstile when the global check is off and exp
   )
 })
 
-test('registration posts the same browser digest and carries honeypot content to the server', async () => {
-  const user = userEvent.setup()
+test('registration posts the same browser digest and carries honeypot content to the server', async () => {  const user = userEvent.setup()
   vi.spyOn(api, 'post').mockResolvedValue({
     data: {
       success: false,
@@ -179,6 +181,70 @@ test('registration posts the same browser digest and carries honeypot content to
         username: 'guest',
         contact_note: 'filled-by-script',
         device_fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
+      }),
+      expect.anything()
+    )
+  )
+})
+
+test('registration requires the identity fields when the site enables real-name verification', async () => {
+  const user = userEvent.setup()
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: false, message: 'Registration failed' },
+  })
+  const view = await renderRegistration({
+    email_verification: false,
+    identity_verification_register_required: true,
+  })
+  expect(
+    screen.getByRole('textbox', { name: 'Real name' })
+  ).toBeInTheDocument()
+  expect(
+    screen.getByRole('textbox', { name: 'ID number' })
+  ).toBeInTheDocument()
+
+  await user.type(screen.getByRole('textbox', { name: 'Username' }), 'guest')
+  const passwords = view.container.querySelectorAll<HTMLInputElement>(
+    'input[type="password"]'
+  )
+  await user.type(passwords[0], 'Example-password-2026!')
+  await user.type(passwords[1], 'Example-password-2026!')
+  await user.click(screen.getByRole('button', { name: 'Create account' }))
+
+  expect(await screen.findByText('Enter your real name')).toBeInTheDocument()
+  expect(
+    post.mock.calls.some(([url]) => url === '/api/user/register')
+  ).toBe(false)
+})
+
+test('registration posts the normalized identity fields', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: false, message: 'Registration failed' },
+  })
+  const view = await renderRegistration({
+    email_verification: false,
+    identity_verification_register_required: true,
+  })
+  await user.type(screen.getByRole('textbox', { name: 'Username' }), 'guest')
+  const passwords = view.container.querySelectorAll<HTMLInputElement>(
+    'input[type="password"]'
+  )
+  await user.type(passwords[0], 'Example-password-2026!')
+  await user.type(passwords[1], 'Example-password-2026!')
+  await user.type(screen.getByRole('textbox', { name: 'Real name' }), ' 张三 ')
+  await user.type(
+    screen.getByRole('textbox', { name: 'ID number' }),
+    '11010519491231002x'
+  )
+  await user.click(screen.getByRole('button', { name: 'Create account' }))
+
+  await waitFor(() =>
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/user/register',
+      expect.objectContaining({
+        identity_real_name: '张三',
+        identity_id_number: '11010519491231002X',
       }),
       expect.anything()
     )

@@ -35,6 +35,7 @@ import { useProfile } from '@/features/profile/hooks/use-profile'
 import { AccessTokensCard } from './components/access-tokens-card'
 import { AccountActionCard } from './components/account-action-card'
 import { AccountBindings } from './components/account-bindings'
+import { IdentityVerificationCard } from './components/identity-verification-card'
 import { LoginSessionsCard } from './components/login-sessions-card'
 import { PasskeyCard } from './components/passkey-card'
 import { PrivacyCard } from './components/privacy-card'
@@ -122,6 +123,7 @@ export function Security() {
             <h3 id='security-verification' className='text-sm font-semibold'>
               {t('Security verification')}
             </h3>
+            <IdentityVerificationCard />
             <PasskeyCard loading={loading} />
             <TwoFACard loading={loading} />
           </div>

@@ -35,6 +35,15 @@ export const registerFormSchema = z
     email: z.string().optional(),
     password: accountPasswordSchema,
     confirmPassword: z.string().min(1, 'Please confirm your password'),
+    identity_real_name: z.string().max(64).optional(),
+    identity_id_number: z
+      .string()
+      .max(18)
+      .refine(
+        (value) => !value || /^\d{17}[\dXx]$/.test(value.trim()),
+        'Enter a valid 18-digit ID number'
+      )
+      .optional(),
   })
   .refine((data) => data.password === data.confirmPassword, {
     message: "Passwords don't match.",

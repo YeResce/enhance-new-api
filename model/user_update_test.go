@@ -16,6 +16,7 @@ import (
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 func setupUserUpdateTestState(t *testing.T) {
@@ -685,6 +686,197 @@ func TestValidateAuthSessionWithTxChecksAccessTokenIdentity(t *testing.T) {
 			}
 			assert.ErrorIs(t, txErr, ErrUserSessionInactive)
 			assert.ErrorIs(t, plainErr, ErrUserSessionInactive)
+		})
+	}
+}
+
+// openIdentityVerificationTestDB opens an isolated prefixed database for the
+// identity verification schema tests. MySQL, PostgreSQL and SQLite all use the
+// same prefix so the tests can run against shared external instances.
+func openIdentityVerificationTestDB(t *testing.T, dialect string) *gorm.DB {
+	t.Helper()
+	var driver gorm.Dialector
+	switch dialect {
+	case "mysql":
+		dsn := os.Getenv("TEST_MYSQL_DSN")
+		if dsn == "" {
+			t.Skip("TEST_MYSQL_DSN is not configured")
+		}
+		driver = mysql.Open(dsn)
+	case "postgres":
+		dsn := os.Getenv("TEST_POSTGRES_DSN")
+		if dsn == "" {
+			t.Skip("TEST_POSTGRES_DSN is not configured")
+		}
+		driver = postgres.Open(dsn)
+	default:
+		driver = sqlite.Open(":memory:")
+	}
+	db, err := gorm.Open(driver, &gorm.Config{
+		NamingStrategy: schema.NamingStrategy{TablePrefix: "identity_verify_test_"},
+	})
+	require.NoError(t, err)
+	previous, previousType := DB, common.MainDatabaseType()
+	common.SetMainDatabaseType(map[string]common.DatabaseType{
+		"sqlite": common.DatabaseTypeSQLite, "mysql": common.DatabaseTypeMySQL, "postgres": common.DatabaseTypePostgreSQL,
+	}[dialect])
+	initCol()
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = db.Migrator().DropTable(&IdentityVerification{}, &User{})
+		_ = sqlDB.Close()
+		DB = previous
+		common.SetMainDatabaseType(previousType)
+		initCol()
+	})
+	DB = db
+	require.NoError(t, db.Migrator().DropTable(&IdentityVerification{}, &User{}))
+	return db
+}
+
+func TestIdentityVerificationUniquenessAndReset(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openIdentityVerificationTestDB(t, dialect)
+			require.NoError(t, db.AutoMigrate(&User{}, &IdentityVerification{}))
+			// Second migration must be a no-op on an existing schema.
+			require.NoError(t, db.AutoMigrate(&User{}, &IdentityVerification{}))
+
+			first := User{Username: "verified-owner", Password: "password-placeholder", Status: common.UserStatusEnabled, AffCode: "identity-owner"}
+			second := User{Username: "second-user", Password: "password-placeholder", Status: common.UserStatusEnabled, AffCode: "identity-second"}
+			third := User{Username: "third-user", Password: "password-placeholder", Status: common.UserStatusEnabled, AffCode: "identity-third"}
+			enterpriseUser := User{Username: "enterprise-owner", Password: "password-placeholder", Status: common.UserStatusEnabled, AffCode: "identity-enterprise"}
+			require.NoError(t, db.Create(&first).Error)
+			require.NoError(t, db.Create(&second).Error)
+			require.NoError(t, db.Create(&third).Error)
+			require.NoError(t, db.Create(&enterpriseUser).Error)
+			require.False(t, second.ToBaseUser().IdentityVerified)
+
+			idHash := common.GenerateHMAC("identity-verification-model-test")
+			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+				return CreateVerifiedIdentityWithTx(tx, &IdentityVerification{
+					UserId: first.Id, NameMasked: "张*", IdNumberMasked: "110***********002X",
+					IdNumberHash: &idHash, Provider: "test", VerifiedAt: common.GetTimestamp(),
+				})
+			}))
+			var reloaded User
+			require.NoError(t, db.First(&reloaded, first.Id).Error)
+			assert.Equal(t, IdentityStatusVerified, reloaded.IdentityVerified)
+			owner, err := IdentityHashLinkOwner(idHash)
+			require.NoError(t, err)
+			assert.Equal(t, first.Id, owner)
+
+			// The same identity cannot be linked to a second account.
+			err = db.Transaction(func(tx *gorm.DB) error {
+				return CreateVerifiedIdentityWithTx(tx, &IdentityVerification{
+					UserId: second.Id, IdNumberHash: &idHash,
+				})
+			})
+			require.Error(t, err)
+			var secondReloaded User
+			require.NoError(t, db.First(&secondReloaded, second.Id).Error)
+			assert.Equal(t, IdentityStatusUnverified, secondReloaded.IdentityVerified)
+
+			// An enterprise credit code is deduplicated through its own unique
+			// index and cannot be linked to a second account either.
+			creditHash := common.GenerateHMAC("identity-credit-code-model-test")
+			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+				return CreateVerifiedIdentityWithTx(tx, &IdentityVerification{
+					UserId: enterpriseUser.Id, VerificationType: "enterprise",
+					EnterpriseNameMasked: "示例******", CreditCodeMasked: "9135**********0Y43",
+					CreditCodeHash: &creditHash, VerifiedAt: common.GetTimestamp(),
+				})
+			}))
+			creditOwner, err := CreditCodeLinkOwner(creditHash)
+			require.NoError(t, err)
+			assert.Equal(t, enterpriseUser.Id, creditOwner)
+			err = db.Transaction(func(tx *gorm.DB) error {
+				return CreateVerifiedIdentityWithTx(tx, &IdentityVerification{
+					UserId: second.Id, VerificationType: "enterprise", CreditCodeHash: &creditHash,
+				})
+			})
+			require.Error(t, err)
+
+			// Rows without a verified identity keep a NULL hash and must not
+			// collide with each other under the unique index.
+			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+				_, err := EnsureIdentityVerificationWithTx(tx, second.Id)
+				return err
+			}))
+			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+				_, err := EnsureIdentityVerificationWithTx(tx, third.Id)
+				return err
+			}))
+
+			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+				return ResetIdentityVerificationWithTx(tx, first.Id)
+			}))
+			owner, err = IdentityHashLinkOwner(idHash)
+			require.NoError(t, err)
+			assert.Zero(t, owner)
+			require.NoError(t, db.First(&reloaded, first.Id).Error)
+			assert.Equal(t, IdentityStatusUnverified, reloaded.IdentityVerified)
+			record, err := GetIdentityVerification(first.Id)
+			require.NoError(t, err)
+			assert.Nil(t, record)
+
+			// After a reset the identity can be verified by another account.
+			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+				candidate, err := EnsureIdentityVerificationWithTx(tx, third.Id)
+				if err != nil {
+					return err
+				}
+				candidate.IdNumberHash = &idHash
+				return SaveIdentityVerificationWithTx(tx, candidate, true)
+			}))
+			owner, err = IdentityHashLinkOwner(idHash)
+			require.NoError(t, err)
+			assert.Equal(t, third.Id, owner)
+		})
+	}
+}
+
+// TestIdentityVerificationMigrationUpgrade simulates a database created before
+// this feature: the users table has no identity_verified column and the
+// verification table does not exist. Startup migration must add both, preserve
+// existing rows and stay idempotent on a second run.
+func TestIdentityVerificationMigrationUpgrade(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openIdentityVerificationTestDB(t, dialect)
+			require.NoError(t, db.AutoMigrate(&User{}, &IdentityVerification{}))
+			require.NoError(t, db.Migrator().DropColumn(&User{}, "identity_verified"))
+			require.True(t, db.Migrator().HasTable(&User{}))
+			assert.False(t, db.Migrator().HasColumn(&User{}, "identity_verified"))
+
+			require.NoError(t, db.Model(&User{}).Create(map[string]any{
+				"username": "legacy-user",
+				"password": "password-placeholder",
+				"status":   common.UserStatusEnabled,
+				"role":     common.RoleCommonUser,
+				"quota":    0,
+			}).Error)
+
+			require.NoError(t, db.AutoMigrate(&User{}, &IdentityVerification{}))
+			require.NoError(t, db.AutoMigrate(&User{}, &IdentityVerification{}))
+			require.True(t, db.Migrator().HasColumn(&User{}, "identity_verified"))
+
+			var legacy User
+			require.NoError(t, db.Where("username = ?", "legacy-user").First(&legacy).Error)
+			assert.Equal(t, IdentityStatusUnverified, legacy.IdentityVerified)
+			assert.Equal(t, common.UserStatusEnabled, legacy.Status)
+
+			idHash := common.GenerateHMAC("identity-verification-upgrade-test")
+			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+				return CreateVerifiedIdentityWithTx(tx, &IdentityVerification{
+					UserId: legacy.Id, NameMasked: "张*", IdNumberMasked: "110***********002X",
+					IdNumberHash: &idHash, VerifiedAt: common.GetTimestamp(),
+				})
+			}))
+			owner, err := IdentityHashLinkOwner(idHash)
+			require.NoError(t, err)
+			assert.Equal(t, legacy.Id, owner)
 		})
 	}
 }

@@ -85,6 +85,7 @@ type User struct {
 	DisplayName           string                     `json:"display_name" gorm:"index" validate:"max=20"`
 	Role                  int                        `json:"role" gorm:"type:int;default:1"`   // admin, common
 	Status                int                        `json:"status" gorm:"type:int;default:1"` // enabled, disabled
+	IdentityVerified      int                        `json:"identity_verified" gorm:"type:int;not null;default:0"`
 	Email                 string                     `json:"email" gorm:"index" validate:"max=50"`
 	GitHubId              string                     `json:"github_id" gorm:"column:github_id;index"`
 	DiscordId             string                     `json:"discord_id" gorm:"column:discord_id;index"`
@@ -119,20 +120,24 @@ type User struct {
 	LastLoginAt           int64                      `json:"last_login_at" gorm:"default:0;column:last_login_at"`
 	AuthVersion           int64                      `json:"-" gorm:"type:bigint;not null;default:1;column:auth_version"`
 	AdminPermissions      map[string]map[string]bool `json:"admin_permissions,omitempty" gorm:"-:all"`
+	// IdentityVerification is populated by administrator user lookups only; it
+	// is never persisted on the users table.
+	IdentityVerification *IdentityVerificationSummary `json:"identity_verification,omitempty" gorm:"-:all"`
 }
 
 func (user *User) ToBaseUser() *UserBase {
 	cache := &UserBase{
-		Id:          user.Id,
-		Group:       user.Group,
-		Quota:       user.Quota,
-		Status:      user.Status,
-		Role:        user.Role,
-		Username:    user.Username,
-		Setting:     user.Setting,
-		Email:       user.Email,
-		AuthVersion: user.AuthVersion,
-		CacheSchema: userCacheSchemaVersion,
+		Id:               user.Id,
+		Group:            user.Group,
+		Quota:            user.Quota,
+		Status:           user.Status,
+		Role:             user.Role,
+		Username:         user.Username,
+		Setting:          user.Setting,
+		Email:            user.Email,
+		IdentityVerified: user.IdentityVerified == IdentityStatusVerified,
+		AuthVersion:      user.AuthVersion,
+		CacheSchema:      userCacheSchemaVersion,
 	}
 	return cache
 }
@@ -536,7 +541,7 @@ func GetSelfUserById(id int) (*User, error) {
 		HasPassword bool `gorm:"column:has_password"`
 	}
 	err := DB.Model(&User{}).Select([]string{
-		"id", "username", "display_name", "role", "status", "email",
+		"id", "username", "display_name", "role", "status", "identity_verified", "email",
 		"github_id", "discord_id", "oidc_id", "wechat_id", "telegram_id",
 		"group", "quota", "used_quota", "request_count", "aff_code", "aff_count",
 		"aff_quota", "aff_debt", "aff_history", "inviter_id", "linux_do_id", "setting",

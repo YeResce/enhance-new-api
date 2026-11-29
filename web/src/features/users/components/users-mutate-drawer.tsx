@@ -24,6 +24,7 @@ import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   SideDrawerSection,
   sideDrawerContentClassName,
@@ -34,6 +35,7 @@ import {
 import { PasswordInput } from '@/components/password-input'
 import { PasswordStrength } from '@/components/password-strength'
 import { PermissionMatrix } from '@/components/permission-matrix'
+import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import {
@@ -88,6 +90,7 @@ import {
   getUser,
   getGroups,
   getPermissionCatalog,
+  resetUserIdentityVerification,
 } from '../api'
 import { BINDING_FIELDS, ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
 import {
@@ -118,6 +121,9 @@ export function UsersMutateDrawer({
   const currentUser = useAuthStore((s) => s.auth.user)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [quotaDialogOpen, setQuotaDialogOpen] = useState(false)
+  const [loadedUser, setLoadedUser] = useState<User | null>(null)
+  const [resetIdentityOpen, setResetIdentityOpen] = useState(false)
+  const [resettingIdentity, setResettingIdentity] = useState(false)
   // Matrix as loaded from the server; an unchanged matrix is not resubmitted so
   // routine edits of an administrator do not require step-up verification.
   const loadedPermissions = useRef<AdminPermissionMatrix | undefined>(undefined)
@@ -151,6 +157,7 @@ export function UsersMutateDrawer({
         .then((result) => {
           if (result.success && result.data) {
             loadedPermissions.current = result.data.admin_permissions
+            setLoadedUser(result.data)
             form.reset(transformUserToFormDefaults(result.data))
           } else {
             handleServerError(result, t('Failed to load'))
@@ -158,6 +165,7 @@ export function UsersMutateDrawer({
         })
         .catch((error) => handleServerError(error, t('Failed to load')))
     } else if (open && !isUpdate) {
+      setLoadedUser(null)
       // For create, reset to defaults
       form.reset(USER_FORM_DEFAULT_VALUES)
     }
@@ -266,11 +274,31 @@ export function UsersMutateDrawer({
       const result = requireServerSuccess(await getUser(currentRow.id))
       if (result.success && result.data) {
         loadedPermissions.current = result.data.admin_permissions
+        setLoadedUser(result.data)
         form.reset(transformUserToFormDefaults(result.data))
       }
       triggerRefresh()
     } catch (error) {
       handleServerError(error, t('Failed to load'))
+    }
+  }
+
+  const resetIdentityVerification = async () => {
+    if (!loadedUser || resettingIdentity) return
+    setResettingIdentity(true)
+    try {
+      const result = await resetUserIdentityVerification(loadedUser.id)
+      if (!result.success) {
+        handleServerError(result, t('Failed to reset real-name verification'))
+        return
+      }
+      setResetIdentityOpen(false)
+      toast.success(t('Real-name verification reset'))
+      await refreshUserData()
+    } catch (error) {
+      handleServerError(error, t('Failed to reset real-name verification'))
+    } finally {
+      setResettingIdentity(false)
     }
   }
 
@@ -563,6 +591,86 @@ export function UsersMutateDrawer({
                   </SideDrawerSection>
                 )}
 
+              {/* Real-name verification (read-only) */}
+              {isUpdate && loadedUser && (
+                <SideDrawerSection>
+                  <div className='flex items-center justify-between gap-2'>
+                    <h3 className='text-sm font-medium'>
+                      {t('Real-name verification')}
+                    </h3>
+                    <StatusBadge
+                      variant={
+                        loadedUser.identity_verification?.verified
+                          ? 'success'
+                          : 'neutral'
+                      }
+                      label={
+                        loadedUser.identity_verification?.verified
+                          ? t('Verified')
+                          : t('Not verified')
+                      }
+                      copyable={false}
+                    />
+                  </div>
+                  {loadedUser.identity_verification?.verified ? (
+                    <div className='space-y-3'>
+                      <div>
+                        <Label className='text-muted-foreground text-xs'>
+                          {t('Verification type')}
+                        </Label>
+                        <Input
+                          value={
+                            loadedUser.identity_verification
+                              .verification_type === 'enterprise'
+                              ? t('Enterprise verification')
+                              : t('Personal verification')
+                          }
+                          disabled
+                          className='mt-1'
+                        />
+                      </div>
+                      <div>
+                        <Label className='text-muted-foreground text-xs'>
+                          {t('Real name')}
+                        </Label>
+                        <Input
+                          value={
+                            loadedUser.identity_verification.name_masked || '-'
+                          }
+                          disabled
+                          className='mt-1'
+                        />
+                      </div>
+                      <div>
+                        <Label className='text-muted-foreground text-xs'>
+                          {t('ID number')}
+                        </Label>
+                        <Input
+                          value={
+                            loadedUser.identity_verification.id_number_masked ||
+                            '-'
+                          }
+                          disabled
+                          className='mt-1'
+                        />
+                      </div>
+                      <Button
+                        type='button'
+                        variant='outline'
+                        size='sm'
+                        onClick={() => setResetIdentityOpen(true)}
+                      >
+                        {t('Reset verification')}
+                      </Button>
+                    </div>
+                  ) : (
+                    <p className='text-muted-foreground text-xs'>
+                      {t('This user has not completed real-name verification.')}
+                    </p>
+                  )}
+                </SideDrawerSection>
+              )}
+
               {/* Binding Information (Read-only) */}
               {isUpdate && (
                 <SideDrawerSection>
@@ -616,6 +724,18 @@ export function UsersMutateDrawer({
           onSuccess={refreshUserData}
         />
       )}
+      <ConfirmDialog
+        open={resetIdentityOpen}
+        onOpenChange={setResetIdentityOpen}
+        title={t('Reset real-name verification')}
+        desc={t(
+          'The user will be treated as unverified and the identity can be verified again. This cannot be undone.'
+        )}
+        confirmText={t('Reset verification')}
+        destructive
+        isLoading={resettingIdentity}
+        handleConfirm={() => void resetIdentityVerification()}
+      />
     </>
   )
 }

@@ -6,6 +6,7 @@ import (
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	// Import oauth package to register providers via init()
 	_ "github.com/QuantumNous/new-api/oauth"
@@ -98,6 +99,8 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.POST("/sessions/revoke-others", middleware.DisableCache(), controller.RevokeOtherLoginSessions)
 				selfRoute.GET("/self/groups", controller.GetUserGroups)
 				selfRoute.GET("/self", controller.GetSelf)
+				selfRoute.GET("/identity-verification", controller.GetIdentityVerificationStatus)
+				selfRoute.POST("/identity-verification", middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("identity-verification"), middleware.AnonymousRequestBodyLimit(), controller.SubmitIdentityVerification)
 				selfRoute.GET("/models", controller.GetUserModels)
 				selfRoute.PUT("/self", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.UpdateSelf)
 				selfRoute.DELETE("/self", middleware.DisableCache(), controller.DeleteSelf)
@@ -121,12 +124,12 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/aff", controller.GetAffCode)
 				selfRoute.GET("/topup/info", controller.GetTopUpInfo)
 				selfRoute.GET("/topup/self", controller.GetUserTopUps)
-				selfRoute.POST("/topup", middleware.CriticalRateLimit(), controller.TopUp)
-				selfRoute.POST("/amount", controller.RequestAmount)
-				selfRoute.POST("/stripe/amount", controller.RequestStripeAmount)
-				selfRoute.POST("/waffo/amount", controller.RequestWaffoAmount)
-				selfRoute.POST("/waffo-pancake/amount", controller.RequestWaffoPancakeAmount)
-				selfRoute.POST("/aff_transfer", middleware.UserCriticalRateLimit("aff-transfer"), controller.TransferAffQuota)
+				selfRoute.POST("/topup", middleware.CriticalRateLimit(), middleware.RequireIdentityVerification(operation_setting.IdentityActionTopUp), controller.TopUp)
+				selfRoute.POST("/amount", middleware.RequireIdentityVerification(operation_setting.IdentityActionTopUp), controller.RequestAmount)
+				selfRoute.POST("/stripe/amount", middleware.RequireIdentityVerification(operation_setting.IdentityActionTopUp), controller.RequestStripeAmount)
+				selfRoute.POST("/waffo/amount", middleware.RequireIdentityVerification(operation_setting.IdentityActionTopUp), controller.RequestWaffoAmount)
+				selfRoute.POST("/waffo-pancake/amount", middleware.RequireIdentityVerification(operation_setting.IdentityActionTopUp), controller.RequestWaffoPancakeAmount)
+				selfRoute.POST("/aff_transfer", middleware.UserCriticalRateLimit("aff-transfer"), middleware.RequireIdentityVerification(operation_setting.IdentityActionAffTransfer), controller.TransferAffQuota)
 				selfRoute.PUT("/setting", controller.UpdateUserSetting)
 
 				// 2FA routes
@@ -138,7 +141,7 @@ func SetApiRouter(router *gin.Engine) {
 
 				// Check-in routes
 				selfRoute.GET("/checkin", controller.GetCheckinStatus)
-				selfRoute.POST("/checkin", middleware.TurnstileCheck(), controller.DoCheckin)
+				selfRoute.POST("/checkin", middleware.TurnstileCheck(), middleware.RequireIdentityVerification(operation_setting.IdentityActionCheckin), controller.DoCheckin)
 
 				// Custom OAuth bindings
 				selfRoute.GET("/oauth/bindings", controller.GetUserOAuthBindings)
@@ -167,6 +170,7 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.PUT("/", controller.UpdateUser)
 				adminRoute.DELETE("/:id", controller.DeleteUser)
 				adminRoute.DELETE("/:id/reset_passkey", controller.AdminResetPasskey)
+				adminRoute.POST("/:id/identity-verification/reset", middleware.CriticalRateLimit(), controller.ResetUserIdentityVerification)
 
 				// Admin 2FA routes
 				adminRoute.GET("/2fa/stats", controller.Admin2FAStats)
@@ -207,10 +211,10 @@ func SetApiRouter(router *gin.Engine) {
 		billRoute.Use(middleware.UserAuth())
 		{
 			billRoute.GET("", controller.GetBills)
-			billRoute.POST("", middleware.CriticalRateLimit(), controller.CreateBill)
-			billRoute.POST("/topup", middleware.CriticalRateLimit(), controller.CreateTopUpBill)
+			billRoute.POST("", middleware.CriticalRateLimit(), middleware.RequireIdentityVerification(operation_setting.IdentityActionTopUp), controller.CreateBill)
+			billRoute.POST("/topup", middleware.CriticalRateLimit(), middleware.RequireIdentityVerification(operation_setting.IdentityActionTopUp), controller.CreateTopUpBill)
 			billRoute.GET("/:trade_no", controller.GetBillDetail)
-			billRoute.POST("/:trade_no/pay", middleware.CriticalRateLimit(), controller.PayBill)
+			billRoute.POST("/:trade_no/pay", middleware.CriticalRateLimit(), middleware.RequireIdentityVerification(operation_setting.IdentityActionTopUp), controller.PayBill)
 			billRoute.POST("/:trade_no/cancel", middleware.CriticalRateLimit(), controller.CancelBill)
 		}
 		billAdminRoute := apiRouter.Group("/bill/admin")
@@ -318,6 +322,7 @@ func SetApiRouter(router *gin.Engine) {
 			optionRoute.PATCH("/model_pricing", controller.UpdateModelPricingConfig)
 			optionRoute.POST("/model_pricing/convert", controller.PreviewModelPricingConversion)
 			optionRoute.POST("/model_pricing/preview", controller.PreviewModelPricing)
+			optionRoute.POST("/identity_verification/test", middleware.CriticalRateLimit(), controller.TestIdentityVerificationProvider)
 			optionRoute.POST("/payment_compliance", controller.ConfirmPaymentCompliance)
 			optionRoute.GET("/channel_affinity_cache", controller.GetChannelAffinityCacheStats)
 			optionRoute.DELETE("/channel_affinity_cache", controller.ClearChannelAffinityCache)
@@ -394,7 +399,7 @@ func SetApiRouter(router *gin.Engine) {
 			tokenRoute.GET("/auto-groups", controller.GetTokenAutoGroups)
 			tokenRoute.GET("/:id", controller.GetToken)
 			tokenRoute.POST("/:id/key", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.GetTokenKey)
-			tokenRoute.POST("/", controller.AddToken)
+			tokenRoute.POST("/", middleware.RequireIdentityVerification(operation_setting.IdentityActionTokenCreate), controller.AddToken)
 			tokenRoute.PUT("/", controller.UpdateToken)
 			tokenRoute.DELETE("/:id", controller.DeleteToken)
 			tokenRoute.POST("/batch", controller.DeleteTokenBatch)

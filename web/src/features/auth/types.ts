@@ -45,6 +45,8 @@ export interface RegisterPayload {
   device_fingerprint?: string
   contact_note?: string
   turnstile?: string
+  identity_real_name?: string
+  identity_id_number?: string
 }
 
 export interface PasswordResetPayload {
@@ -137,6 +139,9 @@ export interface SystemStatus {
     privacy_policy_enabled?: boolean
     oauth_register_enabled?: boolean
     register_enabled?: boolean
+    identity_verification_enabled?: boolean
+    identity_verification_register_required?: boolean
+    identity_verification_actions?: string[]
     password_login_enabled?: boolean
     password_login_encryption_enabled?: boolean
     password_register_enabled?: boolean
@@ -184,6 +189,9 @@ export interface SystemStatus {
   privacy_policy_enabled?: boolean
   oauth_register_enabled?: boolean
   register_enabled?: boolean
+  identity_verification_enabled?: boolean
+  identity_verification_register_required?: boolean
+  identity_verification_actions?: string[]
   password_login_enabled?: boolean
   password_login_encryption_enabled?: boolean
   password_register_enabled?: boolean

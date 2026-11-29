@@ -225,8 +225,10 @@ func Register(c *gin.Context) {
 	}
 	var request struct {
 		model.User
-		Fingerprint string `json:"device_fingerprint"`
-		ContactNote string `json:"contact_note"`
+		Fingerprint      string `json:"device_fingerprint"`
+		ContactNote      string `json:"contact_note"`
+		IdentityRealName string `json:"identity_real_name"`
+		IdentityIDNumber string `json:"identity_id_number"`
 	}
 	err := common.DecodeJson(c.Request.Body, &request)
 	user := request.User
@@ -250,6 +252,14 @@ func Register(c *gin.Context) {
 	if err := common.Validate.Struct(&user); err != nil {
 		common.ApiErrorT(c, "Invalid input {{error}}", map[string]any{"error": err.Error()})
 		return
+	}
+	var identityResult *service.IdentityVerificationResult
+	if service.IdentityVerificationRequiredForRegistration() {
+		identityResult, err = service.VerifyIdentityForRegistration(c.Request.Context(), request.IdentityRealName, request.IdentityIDNumber)
+		if err != nil {
+			writeRegisterIdentityVerificationError(c, err)
+			return
+		}
 	}
 	if common.EmailVerificationEnabled {
 		if _, err := service.ValidateAccountEmail(user.Email); err != nil {
@@ -306,7 +316,32 @@ func Register(c *gin.Context) {
 	if common.EmailVerificationEnabled {
 		cleanUser.Email = user.Email
 	}
-	if err := cleanUser.Insert(inviterId); err != nil {
+	if identityResult != nil {
+		err = model.DB.Transaction(func(tx *gorm.DB) error {
+			if err := cleanUser.InsertWithTx(tx, inviterId); err != nil {
+				return err
+			}
+			return model.CreateVerifiedIdentityWithTx(tx, &model.IdentityVerification{
+				UserId:           cleanUser.Id,
+				VerificationType: identityResult.Type,
+				NameMasked:       identityResult.NameMasked,
+				IdNumberMasked:   identityResult.IdNumberMasked,
+				IdNumberHash:     &identityResult.IdNumberHash,
+				Provider:         identityResult.Provider,
+				RequestId:        identityResult.RequestId,
+				VerifiedAt:       common.GetTimestamp(),
+			})
+		})
+		if err != nil {
+			if errors.Is(err, model.ErrEmailAlreadyTaken) {
+				common.ApiErrorT(c, "Email address is already in use")
+				return
+			}
+			common.ApiError(c, err)
+			return
+		}
+		cleanUser.FinishInsert(inviterId)
+	} else if err := cleanUser.Insert(inviterId); err != nil {
 		if errors.Is(err, model.ErrEmailAlreadyTaken) {
 			common.ApiErrorT(c, "Email address is already in use")
 			return
@@ -323,7 +358,7 @@ func Register(c *gin.Context) {
 		return
 	}
 	// 生成默认令牌
-	if constant.GenerateDefaultToken {
+	if constant.GenerateDefaultToken && identityVerificationAllowsDefaultToken(identityResult) {
 		key, err := common.GenerateKey()
 		if err != nil {
 			common.ApiErrorT(c, "Failed to generate default token")
@@ -425,6 +460,12 @@ func GetUser(c *gin.Context) {
 		return
 	}
 	user.AdminPermissions = authz.Capabilities(user.Id, user.Role)
+	summary, err := model.GetIdentityVerificationSummary(user.Id)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	user.IdentityVerification = summary
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
@@ -526,6 +567,7 @@ func buildSelfUserData(user *model.User) map[string]any {
 		"has_password":      user.HasPassword,
 		"role":              user.Role,
 		"status":            user.Status,
+		"identity_verified": user.IdentityVerified == model.IdentityStatusVerified,
 		"email":             user.Email,
 		"github_id":         user.GitHubId,
 		"discord_id":        user.DiscordId,

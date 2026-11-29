@@ -34,6 +34,12 @@ const serverErrorMessageKeys = {
     'Telegram login has changed. Reload the page and start Telegram OAuth again.',
   AUTH_INTERNAL_ERROR: 'Please try again later.',
   SECURITY_VERIFICATION_FAILED: 'Verification failed. Please try again.',
+  IDENTITY_VERIFICATION_REQUIRED:
+    'Real-name verification is required for this action. Complete it in Security & Access.',
+  IDENTITY_VERIFICATION_LOCKED:
+    'Real-name verification is temporarily locked. Try again later.',
+  IDENTITY_VERIFICATION_RATE_LIMITED:
+    'Too many real-name verification attempts. Try again later.',
   PASSKEY_RP_ID_UNAVAILABLE:
     'This Passkey domain is not available on this website. Use its original website or another verification method.',
   PASSKEY_RP_ID_INVALID:
