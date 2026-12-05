@@ -73,10 +73,10 @@ function getLineAndColumn(
   text: string,
   position: number
 ): { line: number; column: number } {
-  const lines = text.substring(0, position).split('\n')
+  const lines = text.slice(0, position).split('\n')
   return {
     line: lines.length,
-    column: lines.at(-1).length + 1,
+    column: (lines.at(-1)?.length ?? 0) + 1,
   }
 }
 
