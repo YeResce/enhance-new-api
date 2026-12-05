@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import {
   forwardRef,
@@ -49,13 +50,15 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
-import { Textarea } from '@/components/ui/textarea'
 import { ServiceDisplayEditor } from '@/features/service-catalog/components/service-display-editor'
 import { defaultServiceDisplayConfig } from '@/features/service-catalog/lib/display-config'
+import { safeJsonParse } from '@/features/system-settings/utils/json-parser'
+import { getGroups } from '@/features/users/api'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
 import {
   createAdminTeamPlan,
@@ -64,6 +67,7 @@ import {
   updateAdminTeamPlan,
   type AdminTeamPlan,
 } from '../api'
+import { TeamPlanAccessFields } from './team-plan-access-fields'
 
 const emptyPlan: Partial<AdminTeamPlan> = {
   title: '',
@@ -74,7 +78,6 @@ const emptyPlan: Partial<AdminTeamPlan> = {
   min_seats: 1,
   max_seats: 0,
   shared_pool_enabled: false,
-  group_ratios: '{"default": 1}',
   allowed_models: '',
   release_threshold: 1000000,
   max_keys_per_member: 20,
@@ -95,11 +98,51 @@ function TeamPlansAdminContent(
   const [editing, setEditing] = useState<Partial<AdminTeamPlan> | null>(null)
   const [saving, setSaving] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [ratioDraft, setRatioDraft] = useState<Record<string, string> | null>(
+    null
+  )
+
+  const groups = useQuery({
+    queryKey: ['groups'],
+    queryFn: async () => requireServerSuccess(await getGroups()),
+    enabled: editing !== null,
+    meta: { errorToast: false },
+  })
+  const availableGroups = groups.data?.data ?? []
+  const savedRatios = useMemo(() => {
+    const parsed = safeJsonParse(editing?.group_ratios, { silent: true })
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {}
+    }
+    return Object.fromEntries(
+      Object.entries(parsed).map(([group, ratio]) => [
+        group,
+        ratio === null ? '0' : String(ratio),
+      ])
+    )
+  }, [editing?.group_ratios])
+  const defaultRatios: Record<string, string> = availableGroups.includes(
+    'default'
+  )
+    ? { default: '1' }
+    : {}
+  const groupRatios = ratioDraft ?? (editing?.id ? savedRatios : defaultRatios)
+  const invalidRatios = Object.entries(groupRatios)
+    .filter(([, ratio]) => {
+      const value = Number(ratio)
+      return ratio.trim() === '' || !Number.isFinite(value) || value < 0
+    })
+    .map(([name]) => name)
+  const canSave =
+    !!editing && invalidRatios.length === 0 && (!!editing.id || !!groups.data)
 
   useImperativeHandle(
     ref,
     () => ({
-      openCreateDrawer: () => setEditing({ ...emptyPlan }),
+      openCreateDrawer: () => {
+        setRatioDraft(null)
+        setEditing({ ...emptyPlan })
+      },
     }),
     []
   )
@@ -185,7 +228,13 @@ function TeamPlansAdminContent(
             >
               {row.original.enabled ? t('Disable') : t('Enable')}
             </Button>
-            <Button size='sm' onClick={() => setEditing(row.original)}>
+            <Button
+              size='sm'
+              onClick={() => {
+                setRatioDraft(null)
+                setEditing(row.original)
+              }}
+            >
               {t('Edit')}
             </Button>
           </div>
@@ -243,12 +292,23 @@ function TeamPlansAdminContent(
     : null
 
   const handleSave = async () => {
-    if (!editing) return
+    if (!editing || !canSave) return
+    const payload = { ...editing }
+    if (!editing.id || ratioDraft !== null) {
+      payload.group_ratios = JSON.stringify(
+        Object.fromEntries(
+          Object.entries(groupRatios).map(([group, ratio]) => [
+            group,
+            Number(ratio),
+          ])
+        )
+      )
+    }
     setSaving(true)
     try {
       const res = editing.id
-        ? await updateAdminTeamPlan(editing.id, editing)
-        : await createAdminTeamPlan(editing)
+        ? await updateAdminTeamPlan(editing.id, payload)
+        : await createAdminTeamPlan(payload)
       if (res.success) {
         toast.success(t('Saved successfully'))
         setEditing(null)
@@ -365,35 +425,17 @@ function TeamPlansAdminContent(
                     />
                   </div>
                 </div>
-                <div className='space-y-1'>
-                  <Label htmlFor='plan-groups'>
-                    {t('Group ratios')} (JSON)
-                  </Label>
-                  <Textarea
-                    id='plan-groups'
-                    rows={3}
-                    className='font-mono text-xs'
-                    value={editing.group_ratios || ''}
-                    onChange={(e) =>
-                      setEditing({ ...editing, group_ratios: e.target.value })
-                    }
-                  />
-                </div>
-                <div className='space-y-1'>
-                  <Label htmlFor='plan-models'>
-                    {t('Allowed models')} (JSON)
-                  </Label>
-                  <Textarea
-                    id='plan-models'
-                    rows={2}
-                    className='font-mono text-xs'
-                    placeholder='["gpt-4o", "claude-*"]'
-                    value={editing.allowed_models || ''}
-                    onChange={(e) =>
-                      setEditing({ ...editing, allowed_models: e.target.value })
-                    }
-                  />
-                </div>
+                <TeamPlanAccessFields
+                  availableGroups={availableGroups}
+                  groupStatus={groups.status}
+                  groupRatios={groupRatios}
+                  invalidRatios={invalidRatios}
+                  onRatiosChange={setRatioDraft}
+                  allowedModels={editing.allowed_models}
+                  onModelsChange={(allowed_models) =>
+                    setEditing({ ...editing, allowed_models })
+                  }
+                />
                 <div className='flex items-center gap-3'>
                   <Switch
                     checked={!!editing.shared_pool_enabled}
@@ -423,7 +465,10 @@ function TeamPlansAdminContent(
                 <SheetClose render={<Button variant='outline' />}>
                   {t('Close')}
                 </SheetClose>
-                <Button disabled={saving} onClick={() => void handleSave()}>
+                <Button
+                  disabled={saving || !canSave}
+                  onClick={() => void handleSave()}
+                >
                   {saving ? t('Processing') : t('Save')}
                 </Button>
               </SheetFooter>

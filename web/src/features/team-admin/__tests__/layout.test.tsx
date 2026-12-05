@@ -16,8 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { getAdminTeamPacks } from '../api'
@@ -43,9 +45,29 @@ vi.mock('../api', () => ({
   invalidateTeamSubscription: vi.fn(),
 }))
 
+vi.mock('@/features/users/api', () => ({
+  getGroups: vi.fn().mockResolvedValue({ success: true, data: ['default'] }),
+}))
+
+vi.mock('@/features/models/api', () => ({
+  getModels: vi.fn().mockResolvedValue({
+    success: true,
+    data: { items: [], total: 0, page: 1, page_size: 100 },
+  }),
+}))
+
+function renderWithQueryClient(ui: ReactNode) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return render(
+    <QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>
+  )
+}
+
 describe('team subscription admin tables', () => {
   it('renders subscription services as a full-page table', async () => {
-    render(<TeamPlansAdmin />)
+    renderWithQueryClient(<TeamPlansAdmin />)
 
     expect(
       await screen.findByRole('columnheader', { name: 'Name' })

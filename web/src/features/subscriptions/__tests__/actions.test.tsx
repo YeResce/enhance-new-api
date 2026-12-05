@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -40,6 +41,17 @@ vi.mock('@/features/team-admin/api', () => ({
   updateAdminTeamPlan: vi.fn(),
 }))
 
+vi.mock('@/features/users/api', () => ({
+  getGroups: vi.fn().mockResolvedValue({ success: true, data: ['default'] }),
+}))
+
+vi.mock('@/features/models/api', () => ({
+  getModels: vi.fn().mockResolvedValue({
+    success: true,
+    data: { items: [], total: 0, page: 1, page_size: 100 },
+  }),
+}))
+
 vi.mock('@/features/system-settings/hooks/use-system-options', () => ({
   getOptionValue: (_options: unknown, defaults: unknown) => defaults,
   useSystemOptions: () => ({ data: undefined }),
@@ -53,10 +65,21 @@ vi.mock('../components/subscriptions-table', () => ({
   SubscriptionsTable: () => null,
 }))
 
+function renderSubscriptions() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <Subscriptions />
+    </QueryClientProvider>
+  )
+}
+
 describe('subscription management primary actions', () => {
   it('places subscription service creation in the page actions and opens its drawer', async () => {
     const user = userEvent.setup()
-    render(<Subscriptions />)
+    renderSubscriptions()
 
     const pageTitle = screen.getByRole('heading', {
       name: 'Subscription Management',
@@ -84,7 +107,7 @@ describe('subscription management primary actions', () => {
 
   it('places add-on pack creation in the page actions and opens its drawer', async () => {
     const user = userEvent.setup()
-    render(<Subscriptions />)
+    renderSubscriptions()
 
     const pageTitle = screen.getByRole('heading', {
       name: 'Subscription Management',
