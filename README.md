@@ -1,361 +1,295 @@
 <div align="center">
 
-![new-api](/web/public/logo.png)
+![New API](./web/public/logo.png)
 
 # New API
 
-**An AI gateway for models, applications, and agents**
+**An AI gateway built as a secondary development of New API, with a set of extension features added on top of the original project**
 
-<p align="center">
-  <a href="./README.zh_CN.md">简体中文</a> |
-  <a href="./README.zh_TW.md">繁體中文</a> |
-  <strong>English</strong> |
-  <a href="./README.fr.md">Français</a> |
-  <a href="./README.ja.md">日本語</a>
-</p>
+[简体中文](./README.zh_CN.md) | **English** | [Upstream project](https://github.com/QuantumNous/new-api)
 
-<p align="center">
-  <a href="https://raw.githubusercontent.com/Calcium-Ion/new-api/main/LICENSE">
-    <img src="https://img.shields.io/github/license/Calcium-Ion/new-api?color=brightgreen" alt="license">
-  </a><!--
-  --><a href="https://github.com/Calcium-Ion/new-api/releases/latest">
-    <img src="https://img.shields.io/github/v/release/Calcium-Ion/new-api?color=brightgreen&include_prereleases" alt="release">
-  </a><!--
-  --><a href="https://hub.docker.com/r/CalciumIon/new-api">
-    <img src="https://img.shields.io/badge/docker-dockerHub-blue" alt="docker">
-  </a>
-  <a href="https://atomgit.com/QuantumNous/new-api" target="_blank">
-    <img alt="AtomGit G-Star" src="https://atomgit.com/QuantumNous/new-api/star/badge.svg"/>
-  </a>
-</p>
-
-<p align="center">
-  <a href="https://trendshift.io/repositories/20180" target="_blank">
-    <img src="https://trendshift.io/api/badge/repositories/20180" alt="QuantumNous%2Fnew-api | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/>
-  </a>
-  <br>
-  <a href="https://hellogithub.com/repository/QuantumNous/new-api" target="_blank">
-    <img src="https://api.hellogithub.com/v1/widgets/recommend.svg?rid=539ac4217e69431684ad4a0bab768811&claim_uid=tbFPfKIDHpc4TzR" alt="Featured｜HelloGitHub" style="width: 250px; height: 54px;" width="250" height="54" />
-  </a><!--
-  -->
-  <a href="https://atomgit.com/QuantumNous/new-api" target="_blank">
-    <img alt="AtomGit G-Star" src="https://atomgit.com/QuantumNous/new-api/star/new_badge.svg" width="250" height="55" />
-  </a>
-</p>
-
-<p align="center">
-  <a href="#screenshots">Screenshots</a> •
-  <a href="#capabilities">Capabilities</a> •
-  <a href="#quick-start">Quick start</a> •
-  <a href="#deployment">Deployment</a> •
-  <a href="#development">Development</a> •
-  <a href="#documentation">Documentation</a>
-</p>
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL%20v3-blue.svg)](./LICENSE)
+[![Based on New API](https://img.shields.io/badge/based%20on-QuantumNous%2Fnew--api-brightgreen)](https://github.com/QuantumNous/new-api)
 
 </div>
 
 ---
 
-## 📝 Project Description
+## What this repository is
 
-New API is a self-hosted AI gateway for applications, agents, and teams. Connect upstream model services, expose a consistent API to your clients, and manage routing, access, usage, and costs in one place.
+This repository (`YeResce/enhance-new-api`) is a **secondary development of [New API](https://github.com/QuantumNous/new-api)**: the upstream gateway is kept intact and **extension features are developed on top of the original base**.
 
-Use it to share authorized model access across a team, switch providers without configuring every client again, or operate a private multi-model service with a web console. Upstreams include OpenAI, Anthropic, Google Gemini, Azure OpenAI, AWS Bedrock, Vertex AI, DeepSeek, Qwen, and other compatible services.
+It is not a rewrite and not a replacement:
+
+- The complete upstream gateway is still here — relay adapters for the supported providers and protocols, channel and model management, quota and billing, users and groups, API keys, authentication, the admin console, and the JavaScript task-plugin runtime.
+- Every feature described under [Extensions](#extensions) is built **alongside** that base, mostly as new models, controllers, services, routes, settings, and web-console features.
+- Upstream files are touched only where a feature has to hook into the original flow: billing funding sources, token authentication, `AutoMigrate` registration, route registration, and the shared i18n catalogues.
+- No upstream capability is removed or renamed. Credit for the original project belongs to [QuantumNous and the New API contributors](https://github.com/QuantumNous/new-api).
+
+| Layer | Origin |
+| --- | --- |
+| Gateway core: relay, channels, models, quotas, billing engine, auth, task plugins, console primitives | Upstream New API |
+| Teams, subscriptions and bills, real-name verification, account restrictions, support tickets, notifications, registration rules, service catalog, documentation center, console refresh | This fork |
 
 > [!IMPORTANT]
-> - This project is intended solely for lawful and authorized AI API gateway, organization-level authentication, multi-model management, usage analytics, cost accounting, and private deployment scenarios.
+> This project is intended solely for lawful and authorized AI API gateway, organization-level authentication, multi-model management, usage analytics, cost accounting, and private deployment scenarios.
 > - Users must lawfully obtain upstream API keys, accounts, model services, and interface permissions, and must comply with upstream terms of service and applicable laws and regulations.
-> - Users should ensure their use complies with upstream terms of service and applicable laws and regulations.
-> - When providing generative AI services to the public, users should comply with applicable regulatory requirements and fulfill all filing, licensing, content safety, real-name verification, log retention, tax, and upstream authorization obligations required by their jurisdiction.
-
-<!-- -->
-
-> [!WARNING]
-> When operating this project as a public generative AI service or API resale service, users should first complete all required filing, licensing, content safety, real-name verification, log retention, tax, payment, and upstream authorization obligations.
+> - When providing generative AI services to the public, complete the filing, licensing, content safety, real-name verification, log retention, tax, and upstream authorization obligations required by your jurisdiction.
 
 ---
 
-<a id="screenshots"></a>
+## Extensions
 
-## Screenshots
+The features below are developed by this fork and are **not part of upstream New API**. They share one design rule: a team or a subscription is an independent billing subject with its own quota account and its own API keys, and personal wallet balance is never spent on its behalf.
 
-Accounts, channels, plugin installation states, usage, prices, and costs shown below are simulated data. The marketplace displays the official plugin catalog. Click an image to view it at full size.
-
-| Usage dashboard | Plugin marketplace |
+| Extension | Summary |
 | --- | --- |
-| [![Usage dashboard with simulated requests, costs, and performance metrics](assets/screenshots/dashboard.en.jpg)](assets/screenshots/dashboard.en.jpg) | [![Official plugin marketplace with simulated installation status](assets/screenshots/plugin-marketplace.en.jpg)](assets/screenshots/plugin-marketplace.en.jpg) |
-| **Model square** | **Usage logs** |
-| [![Model square with simulated model pricing and availability](assets/screenshots/models.en.jpg)](assets/screenshots/models.en.jpg) | [![Usage logs with simulated tokens, costs, and response times](assets/screenshots/usage-logs.en.jpg)](assets/screenshots/usage-logs.en.jpg) |
+| [Team workspaces](#team-workspaces-and-team-subscriptions) | Seats, team subscriptions, shared or per-seat quota, invitations, team keys, usage views, platform administration |
+| [Subscriptions and bills](#subscriptions-and-bills) | Subscription plans with quota periods, a unified bill list, payment and expiry handling, per-subscription API keys |
+| [Real-name verification](#real-name-verification) | Personal and enterprise verification through an admin-configured verifier, gating sensitive actions |
+| [Account restrictions](#account-restrictions-and-appeals) | Account-level bans recorded as data, with an appeal path through the ticket center |
+| [Support ticket center](#support-ticket-center) | User and admin ticket queues, replies, internal notes, assignees, reply templates |
+| [Targeted notifications](#targeted-notifications) | Console announcements addressed to all users, a group, or named accounts, in multiple languages |
+| [Custom registration rules](#custom-registration-rules) | A visual rule builder and a JSON policy mode over registration facts, in monitor or enforce mode |
+| [Registration abuse protection](#registration-abuse-protection-and-invite-rewards) | Rate limits, honeypot, disposable-mail blocking, risk scoring, and qualified invite rewards |
+| [Service catalog](#service-catalog) | One public catalogue endpoint and page for personal and team offerings, with display configuration |
+| [Documentation center](#documentation-center) | In-app documentation served by the gateway, covering quick start, API reference, billing, limits, subscriptions, and teams |
+| [Console refresh](#console-refresh) | Arco-style enterprise theme and a redesigned overview |
+
+### Team workspaces and team subscriptions
+
+A team is a first-class billing subject: it owns its quota account, its plans, its seats, its keys, and its usage, fully separate from personal wallets and personal subscriptions.
+
+- **Plans and seats** — a platform administrator defines team plans (price per seat, quota per seat, duration, seat bounds, group and model access, shared-pool switch). A team owner or an administrator with `manage_billing` buys seats, renews, and buys quota packs; purchases create bills and go through the normal payment flow.
+- **Quota modes** — *independent* mode gives every seat its own base quota and lets administrators move quota between seats without changing the total; *shared-pool* mode merges all seat quotas into one pool with per-member caps. Base quota resets monthly, packs stay valid until used, and charges draw from base quota before packs.
+- **Membership** — invitations by username or e-mail, invitation links that require administrator approval, join requests, seat assignment and release, member removal, leave, and a capability model (`manage_members`, `manage_billing`, `manage_keys`, `view_usage`, `manage_models`) so an administrator cannot exceed the owner.
+- **Lifecycle** — `active → grace (14 days) → frozen` on expiry, with renewal restoring service; unused seats are refunded by a maintenance task, and remaining team quota is handled according to the plan mode.
+- **Team keys** — created by an administrator on behalf of a member, listed masked, revealed only inside a browser session, and revocable. Team keys authenticate through the normal token path, carry a team funding source, and use the team plan's snapshot multiplier instead of the group multiplier. Asynchronous task endpoints reject team keys in this phase.
+- **Usage and administration** — team usage is available as a summary, a per-member view, and a request-level view; platform administrators manage plans, packs, teams, and quota adjustments with a mandatory reason recorded in the team audit log.
+
+### Subscriptions and bills
+
+- **Subscriptions** carry a quota total, a used counter, and a reset period. Period archives keep historical consumption, and a background task advances the period and expires stale bills.
+- **Bills** are one read model over wallet top-ups, subscription orders, redemption credits, and team purchases, so users and administrators see one list and one detail page instead of four. A pending subscription bill has a short payment window and is cancelled automatically when it lapses.
+- **Per-subscription billing (independent mode)** — when the administrator enables independent subscription billing and `CRYPTO_SECRET` is configured, each subscription can own a dedicated API key (`sub_` prefix, stored as a digest plus an encrypted copy). Requests made with that key spend only that subscription's quota for the current period, personal API keys are suspended while the mode is active, and every charge is recorded per request and settled exactly once.
+- **My subscriptions** — users see their active plans, remaining quota, period progress, reset time, payment status, and the subscription key actions in one place.
+
+### Real-name verification
+
+- Two verification types: **personal** (name plus mainland China ID number) and **enterprise** (company name, unified social credit code, legal representative details).
+- The gateway calls an **administrator-configured verification endpoint** (JSON or form encoded, optional HMAC-SHA256 request signing, configurable timeout and attempt limits). The plaintext ID number or credit code is never stored: the record keeps a keyed hash for duplicate detection, masked display values, and the verification outcome.
+- Verification can gate `register`, `api_call`, `token_create`, `topup`, `checkin`, and `aff_transfer` independently, and an administrator can additionally require verification from a specific account.
+- The console shows a verification card, a gate, and a notice so a user understands exactly which action is blocked and how to complete verification; administrators can reset a verification when a re-check is needed.
+
+### Account restrictions and appeals
+
+- A restriction is a stored record with a reason, an optional linked ticket, a decision, and a decision note — not an ad-hoc flag on the user row.
+- Access changes bump an account-access version, so cached sessions and authorization snapshots are invalidated instead of silently outliving the ban.
+- A restricted account sees a boundary page instead of the console, and can open an appeal that reuses the support-ticket conversation and admin decision flow; the release is audited.
+
+### Support ticket center
+
+- **Users** create tickets, follow the conversation, reply, mark read, and update status; account appeals reuse the same channel.
+- **Administrators** get a queue with assignees, statuses, internal notes that users never see, reply templates for recurring answers, and unread counters.
+- Ticket access is covered by dedicated authorization scopes (`support_ticket:read` / `:write` / `:operate`), so a support role can be granted without full administrator rights.
+
+### Targeted notifications
+
+- Administrators compose console notifications with a type, a publish date, a localized title and body, and an audience: all users, selected groups, or named accounts (audiences combine as a union).
+- The gateway resolves the audience per request, so a notification never leaks to an unrelated account; recipients see a popup and a notification list entry in their own language.
+- The same channel carries compliance notices to restricted accounts and identity-verification reminders.
+
+### Custom registration rules
+
+- A **visual rule builder** (drag-and-drop blocks, undo/redo, auto layout) under *System settings → Security → Custom rules*, plus a **JSON code mode** that stays in sync with the canvas. Rules are stored as a validated policy document; no script is generated or executed.
+- Facts include IP and network prefix, user agent, e-mail domain, device fingerprint, same-subnet registrations in the last hour, seconds since the verification code was sent, honeypot state, disposable-mail status, and the built-in risk score.
+- Actions include denying the request, requiring security verification, denying invitation-reward eligibility, and adding to the risk score. Combination blocks cover *all*, *any*, and *not*.
+- Rules run in **monitor** mode (record only) or **enforce** mode, are bounded (rule count, condition nodes, nesting depth, actions per rule), and use Go RE2 for regular expressions. Built-in protection continues to apply; a custom rule can never make protection more permissive.
+
+### Registration abuse protection and invite rewards
+
+- **Registration protection** — per-IP hourly and daily limits, per-subnet and per-device limits, per-e-mail-domain limits, honeypot fields, disposable-mail blocking, e-mail alias normalization, fingerprint reuse detection, a configurable risk score with medium/high thresholds, blacklist candidates with alerts, and a retention policy.
+- **Invite rewards** — an invited account qualifies through a real action (a first top-up), the reward is released after a hold window, and it can be revoked when the risk rules reject the invitation. Rewards are idempotent per invitee and recorded with the registration facts used to decide them.
+
+### Service catalog
+
+- One public catalogue endpoint (`GET /api/service-catalog`) exposes personal subscription plans and team services together with marketing display configuration, so the pricing page and the purchase flow read the same source.
+- Administrators control ordering, visibility, and presentation per plan without editing frontend code.
+
+### Documentation center
+
+- The console ships a documentation center (`/docs`) covering the overview, quick start, API reference (chat, responses, messages, Gemini, embeddings and rerank, images, audio, tasks and video, Midjourney, errors, streaming), models, billing, limits, subscriptions, teams, and FAQ.
+- The base URL is resolved from the running instance, so the examples a user copies point at the deployment they are reading from.
+- The gateway also exposes `GET /api/docs`, which serves administrator-configured documentation content for an instance-specific site.
+
+### Console refresh
+
+The console keeps its upstream structure and adds an Arco-style enterprise theme, together with a redesigned overview that shows a setup guide, a usage trend, account health, and quick access to common tasks.
 
 ---
 
-## 🤝 Trusted Partners
+## Inherited capabilities
 
-<p align="center">
-  <em>No particular order</em>
-</p>
-
-<p align="center">
-  <a href="https://www.cherry-ai.com/" target="_blank">
-    <img src="./docs/images/cherry-studio.png" alt="Cherry Studio" height="80" />
-  </a><!--
-  --><a href="https://github.com/iOfficeAI/AionUi/" target="_blank">
-    <img src="./docs/images/aionui.png" alt="Aion UI" height="80" />
-  </a><!--
-  --><a href="https://bda.pku.edu.cn/" target="_blank">
-    <img src="./docs/images/pku.png" alt="Peking University" height="80" />
-  </a><!--
-  --><a href="https://www.aliyun.com/" target="_blank">
-    <img src="./docs/images/aliyun.png" alt="Alibaba Cloud" height="80" />
-  </a><!--
-  --><a href="https://io.net/" target="_blank">
-    <img src="./docs/images/io-net.png" alt="IO.NET" height="80" />
-  </a>
-</p>
-
----
-
-## 🙏 Special Thanks
-
-<p align="center">
-  <a href="https://www.jetbrains.com/?from=new-api" target="_blank">
-    <img src="https://resources.jetbrains.com/storage/products/company/brand/logos/jb_beam.png" alt="JetBrains Logo" width="120" />
-  </a>
-</p>
-
-<p align="center">
-  <strong>Thanks to <a href="https://www.jetbrains.com/?from=new-api">JetBrains</a> for providing free open-source development license for this project</strong>
-</p>
-
----
-
-<a id="capabilities"></a>
-
-## Capabilities
+Everything below comes from upstream New API and remains available:
 
 | Area | What you can do |
 | --- | --- |
-| Model access | Use OpenAI Chat Completions, Responses, Anthropic Messages, and Gemini APIs; stream responses and use tools, reasoning, and multimodal inputs where supported |
-| Routing | Configure model mappings, channel priorities and weights, retries, channel affinity, and multiple upstream keys |
-| Usage and costs | Manage quotas, subscriptions, usage logs, cache accounting, and expression-based pricing for different usage tiers |
-| Access control | Manage users, groups, fine-grained permissions, and API key restrictions; use OAuth/OIDC, passkeys, two-factor authentication, and login session management |
-| Asynchronous tasks | Extend image, video, and other task APIs with JavaScript plugins, including task status and output retrieval |
-| Web console | Configure channels and models, inspect usage and audit logs, and try models in the playground; available in English, Simplified Chinese, Traditional Chinese, French, Japanese, Russian, and Vietnamese |
+| Model access | OpenAI Chat Completions, Responses, Anthropic Messages, and Gemini APIs; streaming, tools, reasoning, and multimodal input where the upstream channel supports them |
+| Routing | Model mappings, channel priorities and weights, retries, channel affinity, multiple upstream keys |
+| Usage and costs | Quotas, usage logs, cache accounting, expression-based and tiered pricing |
+| Access control | Users, groups, fine-grained permissions, API-key restrictions, OAuth/OIDC, passkeys, TOTP, session management |
+| Asynchronous tasks | Image, video, and other task APIs through JavaScript plugins, including status and output retrieval |
+| Console | Channel and model configuration, usage and audit logs, playground, seven console languages |
+| Interfaces | `/v1/chat/completions`, `/v1/responses`, `/v1/messages`, `/v1beta/models/...`, `/v1/images/*`, `/v1/audio/*`, `/v1/embeddings`, `/v1/rerank`, `/v1/tasks/{pluginKey}` |
 
-### Protocols and endpoints
+---
 
-| Interface | Common endpoints |
+## Architecture
+
+The fork keeps the upstream layout and adds its own packages next to it.
+
+| Location | Responsibility |
 | --- | --- |
-| OpenAI Chat / Responses | `POST /v1/chat/completions`, `POST /v1/responses` |
-| Anthropic Messages | `POST /v1/messages` |
-| Gemini | `POST /v1beta/models/{model}:generateContent`, `POST /v1beta/models/{model}:streamGenerateContent` |
-| Realtime / Responses WebSocket | `GET /v1/realtime`, `GET /v1/responses` (WebSocket upgrade) |
-| Images / audio | `/v1/images/generations`, `/v1/images/edits`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/audio/translations` |
-| Embeddings / rerank | `POST /v1/embeddings`, `POST /v1/rerank` |
-| Task plugins | `POST /v1/tasks/{pluginKey}`, `GET /v1/tasks/{taskId}`, plus routes declared by each plugin |
+| `router/`, `middleware/`, `controller/` | HTTP routes, access checks, handlers — including `team_*`, `support_ticket.go`, `identity_verification.go`, `account_restriction.go`, `notifications.go`, `service_catalog.go`, and `ticket_router.go` |
+| `relay/` | Upstream adapters and request routing; `relay/common/team_plan_info.go` carries team pricing into billing |
+| `model/` | Persistence, including the `team_*`, `bill`, `support_ticket`, `identity_*`, `account_restriction`, `invite_reward`, `subscription_*`, and `custom_rules` models |
+| `service/` | Business logic, including the team quota engine, team maintenance tasks, billing sessions, identity verification, registration abuse, and custom rules |
+| `setting/` | Configuration, including `registrationrule` (rule policy), `operation_setting` (identity, invite rewards, registration abuse), and console notification definitions |
+| `web/` | React 19 console, with `features/team*`, `features/subscriptions`, `features/bills`, `features/support-tickets`, `features/notifications`, `features/custom-rules`, `features/docs`, and `features/security` |
+| `relaykit/`, `tokenkit/`, `pluginkit/` | Independent Go modules, unchanged in their public contracts |
 
-[RelayKit](./relaykit/README.md) provides request, response, and streaming conversion between the four text protocols. Available features depend on the channel, upstream model, and conversion path; protocol-specific tools and fields may not map exactly. WebSocket support also requires a compatible upstream and channel configuration.
+The backend is Go with Gin and GORM; the console is React, TypeScript, Rsbuild, TanStack, and Tailwind CSS 4; Bun is the preferred frontend package manager.
 
-This README describes the current source tree. Check the release notes for the version you deploy.
-
-<a id="quick-start"></a>
+---
 
 ## Quick start
 
-### Try locally with Docker
+### Docker Compose
 
-This starts a single instance with SQLite and binds it to localhost:
+The repository's [Compose configuration](./docker-compose.yml) starts this build with PostgreSQL and Redis. Edit the example passwords and set a persistent random `SESSION_SECRET` before starting:
 
 ```bash
-mkdir -p data
-docker run --name new-api -d --restart unless-stopped \
-  -p 127.0.0.1:3000:3000 \
-  -e TZ=Asia/Shanghai \
-  -v "$(pwd)/data:/data" \
-  calciumion/new-api:latest
+git clone https://github.com/YeResce/enhance-new-api.git
+cd enhance-new-api
+docker compose up -d
+docker compose logs -f new-api
 ```
 
-Open [http://localhost:3000](http://localhost:3000) and complete the setup wizard to create the administrator account. The `data` directory persists the SQLite database across container replacements.
+Open <http://localhost:3000> and complete the setup wizard.
 
-### Make your first request
+### Build from source
 
-1. Add a channel with your upstream API key, available models, and group assignment; run a channel test.
-2. Configure model pricing and ensure the user has quota or a valid subscription.
-3. Create an API key in the console with access to the same group and models.
-4. Set your client's base URL to `http://localhost:3000/v1` for OpenAI-compatible clients and use the **New API-issued key**.
+The backend embeds `web/dist`, so build the console first:
 
-Set `NEW_API_KEY` in your shell to that key. List the models accessible to it:
+```bash
+cd web
+bun install --frozen-lockfile
+bun run build
+cd ..
+go build -o new-api .
+./new-api
+```
+
+For frontend development, run `bun run dev -- --port 5173` in `web/`; the dev server proxies API requests to the backend on port 3000.
+
+### First request
+
+1. Add a channel with your upstream key, its models, and a group; run a channel test.
+2. Configure model pricing and give the account quota, a subscription, or a team seat.
+3. Create an API key in the console (or use the subscription key when independent billing is enabled).
+4. Point a client at `http://localhost:3000/v1`:
 
 ```bash
 curl --fail-with-body http://localhost:3000/v1/models \
   -H "Authorization: Bearer ${NEW_API_KEY}"
 ```
 
-Then call Responses, replacing `your-enabled-model` with an enabled model that supports this interface:
+---
 
-```bash
-curl --fail-with-body http://localhost:3000/v1/responses \
-  -H "Authorization: Bearer ${NEW_API_KEY}" \
-  -H "Content-Type: application/json" \
-  -d '{"model":"your-enabled-model","input":"Hello!"}'
-```
-
-<a id="deployment"></a>
-
-## Deployment
-
-### Docker Compose
-
-The repository's [Compose configuration](./docker-compose.yml) starts **New API + PostgreSQL + Redis** by default. It also contains examples for MySQL and a separate ClickHouse log database.
-
-```bash
-git clone https://github.com/QuantumNous/new-api.git
-cd new-api
-```
-
-Before starting, edit `docker-compose.yml`: replace the database and Redis example passwords in both the services and connection strings, and set a persistent random `SESSION_SECRET` (generate one with `openssl rand -hex 32`). For an HTTPS console, configure `SESSION_COOKIE_SECURE=true` and `SESSION_COOKIE_TRUSTED_URL` with its exact public HTTPS origin.
-
-```bash
-docker compose up -d
-docker compose logs -f new-api
-```
-
-### Storage and configuration
-
-| Component | Options |
-| --- | --- |
-| Main database | SQLite, MySQL ≥ 5.7.8, or PostgreSQL ≥ 9.6 |
-| Separate log database | Configure with `LOG_SQL_DSN`; also supports ClickHouse |
-| Cache | Optional Redis plus in-memory caching; use shared Redis when application nodes need shared rate limits |
-| Container platforms | Linux amd64 / arm64 |
+## Configuration
 
 | Variable | Purpose |
 | --- | --- |
-| `SQL_DSN` | Main database connection; unset uses SQLite |
-| `LOG_SQL_DSN` | Optional separate log database connection |
+| `SQL_DSN` | Main database connection; SQLite is used when unset |
+| `LOG_SQL_DSN` | Optional separate log database (also supports ClickHouse) |
 | `REDIS_CONN_STRING` | Redis connection string |
-| `SESSION_SECRET` | Persistent authentication secret; all nodes must use the same value |
-| `CRYPTO_SECRET` | Defaults to `SESSION_SECRET`; nodes sharing Redis must use the same effective value |
-| `SESSION_COOKIE_SECURE` | Set to `true` for an HTTPS console; enables Secure refresh cookies and strict refresh/logout origin checks |
-| `SESSION_COOKIE_TRUSTED_URL` | Required in Secure mode: comma-separated exact HTTPS origins, without paths or wildcards; leave unset for local HTTP |
-| `TRUSTED_PROXIES` | Trusted reverse-proxy IPs/CIDRs, or `none`; explicitly configure for your network |
+| `SESSION_SECRET` | Persistent authentication secret; all nodes must share it |
+| `CRYPTO_SECRET` | Required to enable independent subscription billing and to share encrypted cache keys between nodes; defaults to `SESSION_SECRET` |
+| `SESSION_COOKIE_SECURE` | Set to `true` for an HTTPS console |
+| `SESSION_COOKIE_TRUSTED_URL` | Exact HTTPS origins allowed in secure-cookie mode |
+| `TRUSTED_PROXIES` | Trusted reverse-proxy IPs or CIDRs, or `none` |
 
-See the [environment example](./.env.example), [environment reference](https://docs.newapi.ai/en/docs/installation/config-maintenance/environment-variables), and [authentication and session guide](./docs/authentication.md) for full configuration. Configure container variables in Compose's `environment` or `env_file`; copying `.env.example` alone does not inject variables into the container.
+Supported databases: SQLite, MySQL ≥ 5.7.8, and PostgreSQL ≥ 9.6, all three for the main database and for the optional log database. See [.env.example](./.env.example) and the [authentication and session guide](./docs/authentication.md) for the full set.
 
-For production, put the console behind HTTPS and configure your reverse proxy for streaming and WebSocket upgrades. Persist and back up the database and mounted data. Multi-node deployments must share the main database and authentication secrets; separate Redis instances or in-memory rate limiters count limits independently per node. The session guide describes propagation behavior for each topology.
+The fork adds tables for teams, subscriptions, bills, tickets, identity verification, account restrictions, invite rewards, and custom rules. Migrations are additive `AutoMigrate` steps; run a fresh install and an upgrade of an existing installation against your database, back up first, and review the result before production.
 
-Pin an image version from [Releases](https://github.com/QuantumNous/new-api/releases), review its upgrade notes, and back up before upgrading. The `latest` tag follows published builds and can change; migrations and compatibility must be assessed for your existing installation.
+---
 
-<a id="development"></a>
-
-## Development and extensions
-
-The backend uses Go and Gin. The web console uses React 19, TypeScript, Rsbuild, TanStack, and Tailwind CSS 4. Use Bun for frontend dependencies and scripts; see [go.mod](./go.mod) for the Go language baseline and [Dockerfile](./Dockerfile) for the container build toolchain.
-
-Build the frontend before starting the backend, which embeds `web/dist`:
+## Development and tests
 
 ```bash
-# Repository root
+make test                                      # backend tests
+(cd relaykit  && GOWORK=off go build ./...)    # module independence
+(cd tokenkit  && GOWORK=off go build ./...)
+(cd pluginkit && GOWORK=off go build ./...)
+```
+
+```bash
 cd web
-bun install --frozen-lockfile
+bun run typecheck
+bun run lint
+bun run test
 bun run build
-cd ..
-go run .
 ```
 
-In a second terminal, start the frontend development server:
+Extension features live in new files wherever possible. When a feature has to touch an upstream file — funding sources in `service/`, token authentication in `middleware/auth.go`, table registration in `model/main.go`, routes in `router/api-router.go`, or the web route tree — keep the change small and local so upstream merges stay tractable.
+
+---
+
+## Keeping in sync with upstream
+
+This build tracks [upstream `main`](https://github.com/QuantumNous/new-api). To update:
 
 ```bash
-cd web
-bun run dev -- --port 5173
+git remote add upstream https://github.com/QuantumNous/new-api.git
+git fetch upstream
+git merge upstream/main
 ```
 
-Open [http://localhost:5173](http://localhost:5173); the development server proxies API requests to the backend on port 3000. For a containerized development backend, see [docker-compose.dev.yml](./docker-compose.dev.yml) and the `make dev` target in [makefile](./makefile).
+Conflicts are expected in the files listed above and in the i18n catalogues. After a merge, rerun the Go tests, the web checks, and a database upgrade test on SQLite, MySQL, and PostgreSQL before deploying.
 
-| Location | Responsibility |
-| --- | --- |
-| `router/`, `middleware/`, `controller/` | HTTP routes, access checks, and API handlers |
-| `relay/` | Upstream adapters and request routing |
-| `service/`, `model/` | Business logic and persistence |
-| [relaykit/](./relaykit/README.md) | Independently buildable Go module for protocol DTOs and conversions |
-| [plugins/tasks/](./plugins/tasks/) | JavaScript task plugins; see [Task Plugin API v1](./pluginkit/v1.md) for authoring and host boundaries |
-| `web/` | Web console; see [frontend conventions](./web/AGENTS.md) |
-| [electron/](./electron/README.md) | Desktop wrapper and packaging |
+---
 
-Read [AGENTS.md](./AGENTS.md) before contributing. Run checks appropriate to your change, including `make test` for the Go modules and `bun check -b`, `bun run lint`, `bun run test`, and `bun run build` in `web/` for frontend changes. Changes to RelayKit must also pass `GOWORK=off go build ./...` from `relaykit/`.
-
-<a id="documentation"></a>
-
-## Documentation and community
+## Documentation
 
 | Resource | Link |
 | --- | --- |
-| Official documentation | [Guides](https://docs.newapi.ai/en/docs) · [Installation](https://docs.newapi.ai/en/docs/installation) · [API reference](https://docs.newapi.ai/en/docs/api) |
-| Project exploration | [DeepWiki](https://deepwiki.com/QuantumNous/new-api) |
-| Questions and discussion | [FAQ](https://docs.newapi.ai/en/docs/support/faq) · [Community](https://docs.newapi.ai/en/docs/support/community-interaction) |
-| Bugs and feature requests | [GitHub Issues](https://github.com/QuantumNous/new-api/issues) |
-| Security reports | Follow the [security policy](./.github/SECURITY.md) for private reporting |
+| In-app documentation | `/docs` on a running instance |
+| Custom registration rules | [CUSTOM_RULES.md](./CUSTOM_RULES.md) |
+| Team subscription design | [TEAM_SUBSCRIPTION_PLAN.md](./TEAM_SUBSCRIPTION_PLAN.md) |
+| Authentication and sessions | [docs/authentication.md](./docs/authentication.md) |
+| Upstream documentation | <https://docs.newapi.ai> |
 
-For bug reports, include the version, deployment method, reproduction steps, and redacted logs. Documentation, translations, provider integrations, and focused regression tests are all welcome contributions.
-
----
-
-## 🔗 Related Projects
-
-### Upstream Projects
-
-| Project | Description |
-|------|------|
-| [One API](https://github.com/songquanpeng/one-api) | Original project base |
-| [Midjourney-Proxy](https://github.com/novicezk/midjourney-proxy) | Midjourney interface support |
-
-### Supporting Tools
-
-| Project | Description |
-|------|------|
-| [new-api-key-tool](https://github.com/Calcium-Ion/new-api-key-tool) | Key quota query tool |
-| [new-api-horizon](https://github.com/Calcium-Ion/new-api-horizon) | New API high-performance optimized version |
+The other `README.*.md` files in this repository are upstream translations and do not yet describe this fork's extensions; `README.md` is authoritative.
 
 ---
 
-## 📜 License
+## License and attribution
 
-This project is licensed under the [GNU Affero General Public License v3.0 (AGPLv3)](./LICENSE).
+This project is licensed under the [GNU Affero General Public License v3.0](./LICENSE), inherited from New API.
 
-Additional terms under AGPLv3 Section 7 apply. Modified versions must preserve
-the author attribution notice `Frontend design and development by New API
-contributors.` in the appropriate legal notices and in any prominent about,
-legal, footer, or attribution location presented by the user interface.
+Additional terms under AGPLv3 Section 7 apply. Modified versions must preserve the author attribution notice `Frontend design and development by New API contributors.` in the appropriate legal notices and in any prominent about, legal, footer, or attribution location presented by the user interface, and must preserve a visible link to the original project: <https://github.com/QuantumNous/new-api>. This fork keeps both.
 
-Modified versions that present a user interface must also preserve a visible
-link to the original project: <https://github.com/QuantumNous/new-api>.
+New API itself is developed by [QuantumNous](https://github.com/QuantumNous) and its contributors, and is based on [One API](https://github.com/songquanpeng/one-api) (MIT License). See [NOTICE](./NOTICE) and [THIRD-PARTY-LICENSES.md](./THIRD-PARTY-LICENSES.md) for the full attribution and dependency notices.
 
-This is an open-source project developed based on [One API](https://github.com/songquanpeng/one-api) (MIT License).
-
-If your organization's policies do not permit the use of AGPLv3-licensed software, or if you wish to avoid the open-source obligations of AGPLv3, please contact us at: [support@quantumnous.com](mailto:support@quantumnous.com)
-
-See [NOTICE](./NOTICE) and [third-party licenses](./THIRD-PARTY-LICENSES.md) for attribution and dependency notices.
-
----
-
-## 🌟 Star History
-
-<div align="center">
-
-[![Star History Chart](https://api.star-history.com/svg?repos=Calcium-Ion/new-api&type=Date)](https://star-history.com/#Calcium-Ion/new-api&Date)
-
-</div>
+For commercial licensing questions about the upstream project, contact [support@quantumnous.com](mailto:support@quantumnous.com).
 
 ---
 
 <div align="center">
 
-### 💖 Thank you for using New API
+**Upstream:** [New API](https://github.com/QuantumNous/new-api) · [Documentation](https://docs.newapi.ai) · [Issues](https://github.com/QuantumNous/new-api/issues)
 
-If this project is helpful to you, welcome to give us a ⭐️ Star！
-
-**[Official Documentation](https://docs.newapi.ai/en/docs)** • **[Issue Feedback](https://github.com/Calcium-Ion/new-api/issues)** • **[Latest Release](https://github.com/Calcium-Ion/new-api/releases)**
-
-<sub>Built with ❤️ by QuantumNous</sub>
+<sub>Gateway core by QuantumNous and the New API contributors; extensions by the enhance-new-api maintainers.</sub>
 
 </div>
