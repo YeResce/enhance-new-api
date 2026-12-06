@@ -50,6 +50,7 @@ import {
 import type { AdminUserManageAction } from '@/features/auth/secure-verification'
 import { UserSubscriptionsDialog } from '@/features/subscriptions/components/dialogs/user-subscriptions-dialog'
 import { handleServerError } from '@/lib/handle-server-error'
+import { createRandomId } from '@/lib/random-id'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
@@ -315,7 +316,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
               onSelect={() =>
                 setRestriction({
                   action: 'require_identity',
-                  reference: crypto.randomUUID(),
+                  reference: createRandomId(),
                 })
               }
             >

@@ -124,6 +124,7 @@ afterEach(() => {
   cleanup()
   useAuthStore.getState().auth.reset()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 it('deleting a user sends the request only with a single-use proof for that user', async () => {
@@ -216,6 +217,40 @@ it('disabling a user from the row menu binds the proof to the user and action', 
     }),
     expect.anything()
   )
+})
+
+it('requires personal real-name verification when the browser has no crypto.randomUUID', async () => {
+  // crypto.randomUUID only exists in secure contexts, while a self-hosted site
+  // may be served over plain HTTP, where the action must still work.
+  const getRandomValues = crypto.getRandomValues.bind(crypto)
+  vi.stubGlobal('crypto', { getRandomValues })
+  const proof = mockVerification('admin.user.restriction', 'restriction-proof')
+  const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
+    if (url === '/api/verify') return proof
+    return { data: { success: true, data: { id: 9, affected: 1 } } }
+  })
+  renderInProvider(
+    <DataTableRowActions row={{ original: target } as Row<User>} />
+  )
+
+  const action = 'Require personal real-name verification'
+  await userEvent.click(screen.getByRole('button', { name: 'Open menu' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: action }))
+  const confirm = await screen.findByRole('alertdialog', { name: action })
+  await userEvent.click(within(confirm).getByRole('button', { name: action }))
+  await completeTwoFactorVerification()
+
+  await waitFor(() => {
+    const call = post.mock.calls.find(
+      ([url]) => url === '/api/user/2/identity-requirement'
+    )
+    expect(call).toBeTruthy()
+    expect(call?.[1]).toEqual({
+      submission: expect.stringMatching(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+      ),
+    })
+  })
 })
 
 it('cancels an unverified account’s pending request with proof bound to that request', async () => {

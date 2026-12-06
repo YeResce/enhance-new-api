@@ -24,6 +24,7 @@ import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { handleServerError } from '@/lib/handle-server-error'
+import { createRandomId } from '@/lib/random-id'
 import {
   createServerError,
   requireServerSuccess,
@@ -70,7 +71,7 @@ export function UsersPrimaryButtons() {
       if (!result.data) throw createServerError(result)
       setPreview({
         affected: result.data.affected,
-        reference: crypto.randomUUID(),
+        reference: createRandomId(),
       })
     } catch (error) {
       handleServerError(error, t('Failed to update account restrictions'))
