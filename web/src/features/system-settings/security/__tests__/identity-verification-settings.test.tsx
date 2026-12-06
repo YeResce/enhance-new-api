@@ -144,8 +144,7 @@ test('a configured secret shows the keep placeholder and blank secrets are not s
   const user = userEvent.setup()
   await renderSettings({
     ...identityVerificationDefaults,
-    'identity_verification_setting.endpoint':
-      'https://verify.example.com/api',
+    'identity_verification_setting.endpoint': 'https://verify.example.com/api',
     'identity_verification_setting.success_path': 'code',
     'identity_verification_setting.api_key_configured': true,
   })
@@ -176,12 +175,10 @@ test('the APISpace preset fills the provider fields and saves them', async () =>
   await user.click(screen.getByRole('button', { name: 'Save Changes' }))
   await waitFor(() => expect(api.put).toHaveBeenCalled())
   const values = Object.fromEntries(
-    vi
-      .mocked(api.put)
-      .mock.calls.map(([, body]) => {
-        const request = body as { key: string; value: unknown }
-        return [request.key, request.value]
-      })
+    vi.mocked(api.put).mock.calls.map(([, body]) => {
+      const request = body as { key: string; value: unknown }
+      return [request.key, request.value]
+    })
   )
   expect(values['identity_verification_setting.provider_name']).toBe('APISpace')
   expect(values['identity_verification_setting.endpoint']).toBe(
@@ -208,9 +205,12 @@ test('enterprise verification saves its own endpoint and response mapping', asyn
   await user.click(
     screen.getByRole('switch', { name: 'Enable enterprise verification' })
   )
-  fireEvent.change(screen.getByRole('textbox', { name: 'Enterprise endpoint' }), {
-    target: { value: 'https://verify.example.com/enterprise' },
-  })
+  fireEvent.change(
+    screen.getByRole('textbox', { name: 'Enterprise endpoint' }),
+    {
+      target: { value: 'https://verify.example.com/enterprise' },
+    }
+  )
   fireEvent.change(
     screen.getByRole('textbox', { name: 'Enterprise response success path' }),
     { target: { value: 'data.valid' } }
@@ -218,18 +218,115 @@ test('enterprise verification saves its own endpoint and response mapping', asyn
   await user.click(screen.getByRole('button', { name: 'Save Changes' }))
   await waitFor(() => expect(api.put).toHaveBeenCalled())
   const values = Object.fromEntries(
-    vi
-      .mocked(api.put)
-      .mock.calls.map(([, body]) => {
-        const request = body as { key: string; value: unknown }
-        return [request.key, request.value]
-      })
+    vi.mocked(api.put).mock.calls.map(([, body]) => {
+      const request = body as { key: string; value: unknown }
+      return [request.key, request.value]
+    })
   )
   expect(values['identity_verification_setting.enterprise_enabled']).toBe(true)
   expect(values['identity_verification_setting.enterprise_endpoint']).toBe(
     'https://verify.example.com/enterprise'
   )
+  expect(values['identity_verification_setting.enterprise_success_path']).toBe(
+    'data.valid'
+  )
+})
+
+test('the APISpace enterprise preset fills its four-element request and response mapping', async () => {
+  const user = userEvent.setup()
+  await renderSettings()
+  await user.click(screen.getByLabelText('Enterprise provider preset'))
+  await user.click(
+    await screen.findByRole('option', {
+      name: 'APISpace enterprise verification (four elements)',
+    })
+  )
+  await user.click(
+    screen.getByRole('switch', { name: 'Enable enterprise verification' })
+  )
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() => expect(api.put).toHaveBeenCalled())
+  const values = Object.fromEntries(
+    vi.mocked(api.put).mock.calls.map(([, body]) => {
+      const request = body as { key: string; value: unknown }
+      return [request.key, request.value]
+    })
+  )
+  expect(values['identity_verification_setting.provider_name']).toBe('APISpace')
+  expect(values['identity_verification_setting.api_key_header']).toBe(
+    'X-APISpace-Token'
+  )
+  expect(values['identity_verification_setting.enterprise_endpoint']).toBe(
+    'https://eolink.o.apispace.com/gsxx/business-four-auth'
+  )
+  expect(values['identity_verification_setting.enterprise_content_type']).toBe(
+    'application/x-www-form-urlencoded'
+  )
+  expect(values['identity_verification_setting.enterprise_body_template']).toBe(
+    'entName={{enterprise_name}}&legalPerName={{legal_person_name}}&creditCode={{credit_code}}&idNum={{legal_person_id_number}}'
+  )
+  expect(values['identity_verification_setting.enterprise_success_path']).toBe(
+    'code=200000,data.companyNameMatch,data.creditCodeMatch,data.legalPerNameMatch,data.idNoMatch'
+  )
   expect(
-    values['identity_verification_setting.enterprise_success_path']
-  ).toBe('data.valid')
+    values['identity_verification_setting.enterprise_success_values']
+  ).toBe('1')
+})
+
+test('the APISpace enterprise connection test sends all four sample values', async () => {
+  const user = userEvent.setup()
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: true, data: { matched: true, http_status: 200 } },
+  })
+  await renderSettings()
+  await user.click(screen.getByLabelText('Enterprise provider preset'))
+  await user.click(
+    await screen.findByRole('option', {
+      name: 'APISpace enterprise verification (four elements)',
+    })
+  )
+  await user.click(
+    screen.getByRole('switch', { name: 'Enable enterprise verification' })
+  )
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() => expect(api.put).toHaveBeenCalled())
+  await waitFor(() =>
+    expect(screen.queryByText('Unsaved changes')).not.toBeInTheDocument()
+  )
+  await user.click(
+    screen.getByRole('combobox', { name: 'Test verification type' })
+  )
+  await user.click(
+    await screen.findByRole('option', { name: 'Enterprise verification' })
+  )
+  fireEvent.change(screen.getByPlaceholderText('Sample enterprise name'), {
+    target: { value: '示例科技有限公司' },
+  })
+  fireEvent.change(
+    screen.getByPlaceholderText('Sample unified social credit code'),
+    { target: { value: '91350100M000100Y43' } }
+  )
+  fireEvent.change(
+    screen.getByRole('textbox', { name: 'Sample legal representative name' }),
+    { target: { value: '张三' } }
+  )
+  fireEvent.change(
+    screen.getByRole('textbox', {
+      name: 'Sample legal representative ID number',
+    }),
+    { target: { value: '11010519491231002X' } }
+  )
+  await user.click(screen.getByRole('button', { name: 'Send test request' }))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/option/identity_verification/test',
+      {
+        verification_type: 'enterprise',
+        enterprise_name: '示例科技有限公司',
+        credit_code: '91350100M000100Y43',
+        legal_person_name: '张三',
+        legal_person_id_number: '11010519491231002X',
+      }
+    )
+  )
 })

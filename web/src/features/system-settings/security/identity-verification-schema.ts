@@ -56,7 +56,11 @@ function isAllowedEndpoint(value: string): boolean {
 function isHeadersObject(value: string): boolean {
   try {
     const parsed: unknown = JSON.parse(value)
-    if (Array.isArray(parsed) || typeof parsed !== 'object' || parsed === null) {
+    if (
+      Array.isArray(parsed) ||
+      typeof parsed !== 'object' ||
+      parsed === null
+    ) {
       return false
     }
     const entries = Object.entries(parsed as Record<string, unknown>)
@@ -69,6 +73,27 @@ function isHeadersObject(value: string): boolean {
   } catch {
     return false
   }
+}
+
+function isResponseSuccessPath(
+  value: string,
+  allowExpectedValues = false
+): boolean {
+  return value.split(',').every((responseCheck) => {
+    const separator = allowExpectedValues ? responseCheck.indexOf('=') : -1
+    const path =
+      separator < 0
+        ? responseCheck.trim()
+        : responseCheck.slice(0, separator).trim()
+    const expected =
+      separator < 0 ? undefined : responseCheck.slice(separator + 1).trim()
+    return (
+      path
+        .split('.')
+        .every((segment) => /^[A-Za-z0-9_-]{1,64}$/.test(segment)) &&
+      (expected === undefined || expected.length > 0)
+    )
+  })
 }
 
 export const identityVerificationSchema = z
@@ -149,6 +174,12 @@ export const identityVerificationSchema = z
             'Enter the response success path before enabling the feature'
           ),
         })
+      } else if (!isResponseSuccessPath(values.success_path)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['success_path'],
+          message: i18next.t('Invalid parameters'),
+        })
       }
       if (values.headers.trim() && !isHeadersObject(values.headers)) {
         ctx.addIssue({
@@ -198,6 +229,12 @@ export const identityVerificationSchema = z
           message: i18next.t(
             'Enter the enterprise response success path before enabling the feature'
           ),
+        })
+      } else if (!isResponseSuccessPath(values.enterprise_success_path, true)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['enterprise_success_path'],
+          message: i18next.t('Invalid parameters'),
         })
       }
       if (

@@ -32,8 +32,7 @@ export const IDENTITY_VERIFICATION_PRESETS: IdentityVerificationPreset[] = [
     label: 'APISpace ID verification (two elements)',
     values: {
       provider_name: 'APISpace',
-      endpoint:
-        'https://eolink.o.apispace.com/identity-two/name_number',
+      endpoint: 'https://eolink.o.apispace.com/identity-two/name_number',
       content_type: 'application/x-www-form-urlencoded',
       headers: '{}',
       body_template: 'realname={{name}}&idcard={{id_number}}',
@@ -46,3 +45,27 @@ export const IDENTITY_VERIFICATION_PRESETS: IdentityVerificationPreset[] = [
     },
   },
 ]
+
+export const IDENTITY_VERIFICATION_ENTERPRISE_PRESETS: IdentityVerificationPreset[] =
+  [
+    {
+      id: 'apispace-enterprise-four',
+      label: 'APISpace enterprise verification (four elements)',
+      values: {
+        provider_name: 'APISpace',
+        api_key_header: 'X-APISpace-Token',
+        api_key_prefix: '',
+        sign_mode: 'none',
+        enterprise_endpoint:
+          'https://eolink.o.apispace.com/gsxx/business-four-auth',
+        enterprise_content_type: 'application/x-www-form-urlencoded',
+        enterprise_headers: '{}',
+        enterprise_body_template:
+          'entName={{enterprise_name}}&legalPerName={{legal_person_name}}&creditCode={{credit_code}}&idNum={{legal_person_id_number}}',
+        enterprise_success_path:
+          'code=200000,data.companyNameMatch,data.creditCodeMatch,data.legalPerNameMatch,data.idNoMatch',
+        enterprise_success_values: '1',
+        enterprise_message_path: 'message',
+      },
+    },
+  ]

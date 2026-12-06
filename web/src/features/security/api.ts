@@ -188,6 +188,7 @@ export interface IdentityVerificationStatus {
   enabled: boolean
   verified: boolean
   types: IdentityVerificationType[]
+  enterprise_requires_legal_representative?: boolean
   restricted_actions: string[]
   provider: string
   verification_type?: IdentityVerificationType
@@ -205,6 +206,8 @@ export interface IdentityVerificationInput {
   id_number?: string
   enterprise_name?: string
   credit_code?: string
+  legal_person_name?: string
+  legal_person_id_number?: string
 }
 
 export interface IdentityVerificationResult {

@@ -26,7 +26,7 @@ import {
   Loader2,
   UserRound,
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
@@ -75,23 +75,50 @@ const personalFormSchema = z.object({
     .regex(/^\d{17}[\dXx]$/, 'Enter a valid 18-digit ID number'),
 })
 
-const enterpriseFormSchema = z.object({
-  enterprise_name: z
-    .string()
-    .trim()
-    .min(2, 'Enter the enterprise name')
-    .max(128, 'Enter the enterprise name'),
-  credit_code: z
-    .string()
-    .trim()
-    .regex(
-      /^[0-9A-HJ-NPQRTUWXY]{18}$/i,
-      'Enter a valid 18-character unified social credit code'
-    ),
-})
+function createEnterpriseFormSchema(requiresLegalRepresentative: boolean) {
+  return z
+    .object({
+      enterprise_name: z
+        .string()
+        .trim()
+        .min(2, 'Enter the enterprise name')
+        .max(128, 'Enter the enterprise name'),
+      credit_code: z
+        .string()
+        .trim()
+        .regex(
+          /^[0-9A-HJ-NPQRTUWXY]{18}$/i,
+          'Enter a valid 18-character unified social credit code'
+        ),
+      legal_person_name: z.string().trim(),
+      legal_person_id_number: z.string().trim(),
+    })
+    .superRefine((values, context) => {
+      if (!requiresLegalRepresentative) return
+      if (
+        values.legal_person_name.length < 2 ||
+        values.legal_person_name.length > 64
+      ) {
+        context.addIssue({
+          code: 'custom',
+          path: ['legal_person_name'],
+          message: 'Enter the legal representative name',
+        })
+      }
+      if (!/^\d{17}[\dXx]$/.test(values.legal_person_id_number)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['legal_person_id_number'],
+          message: 'Enter a valid 18-digit ID number',
+        })
+      }
+    })
+}
 
 type PersonalFormValues = z.infer<typeof personalFormSchema>
-type EnterpriseFormValues = z.infer<typeof enterpriseFormSchema>
+type EnterpriseFormValues = z.infer<
+  ReturnType<typeof createEnterpriseFormSchema>
+>
 
 type Step = 'type' | 'form' | 'submitting' | 'success' | 'failure'
 
@@ -159,18 +186,36 @@ function PersonalIdentityForm(props: {
 
 function EnterpriseIdentityForm(props: {
   submitting: boolean
+  requiresLegalRepresentative: boolean
   onSubmit: (input: IdentityVerificationInput) => void
 }) {
   const { t } = useTranslation()
+  const schema = useMemo(
+    () => createEnterpriseFormSchema(props.requiresLegalRepresentative),
+    [props.requiresLegalRepresentative]
+  )
   const form = useForm<EnterpriseFormValues>({
-    resolver: zodResolver(enterpriseFormSchema),
-    defaultValues: { enterprise_name: '', credit_code: '' },
+    resolver: zodResolver(schema),
+    defaultValues: {
+      enterprise_name: '',
+      credit_code: '',
+      legal_person_name: '',
+      legal_person_id_number: '',
+    },
   })
   const submit = (values: EnterpriseFormValues) =>
     props.onSubmit({
       verification_type: 'enterprise',
       enterprise_name: values.enterprise_name.trim(),
       credit_code: values.credit_code.trim().toUpperCase(),
+      ...(props.requiresLegalRepresentative
+        ? {
+            legal_person_name: values.legal_person_name.trim(),
+            legal_person_id_number: values.legal_person_id_number
+              .trim()
+              .toUpperCase(),
+          }
+        : {}),
     })
   return (
     <Form {...form}>
@@ -210,6 +255,39 @@ function EnterpriseIdentityForm(props: {
             </FormItem>
           )}
         />
+        {props.requiresLegalRepresentative ? (
+          <>
+            <FormField
+              control={form.control}
+              name='legal_person_name'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Legal representative name')}</FormLabel>
+                  <FormControl>
+                    <Input autoComplete='name' {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name='legal_person_id_number'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Legal representative ID number')}</FormLabel>
+                  <FormControl>
+                    <Input autoComplete='off' maxLength={18} {...field} />
+                  </FormControl>
+                  <FormDescription>
+                    {t('18-digit mainland China resident ID number')}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </>
+        ) : null}
         <Button type='submit' className='w-full' disabled={props.submitting}>
           {props.submitting && <Loader2 className='size-4 animate-spin' />}
           {t('Submit verification')}
@@ -492,6 +570,9 @@ export function IdentityVerificationSheet() {
                 {verificationType === 'enterprise' ? (
                   <EnterpriseIdentityForm
                     submitting={submitting}
+                    requiresLegalRepresentative={
+                      status?.enterprise_requires_legal_representative ?? false
+                    }
                     onSubmit={(input) => void verify(input)}
                   />
                 ) : (

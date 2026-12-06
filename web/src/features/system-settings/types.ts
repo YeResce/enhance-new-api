@@ -45,6 +45,8 @@ export interface IdentityVerificationTestRequest {
   id_number?: string
   enterprise_name?: string
   credit_code?: string
+  legal_person_name?: string
+  legal_person_id_number?: string
 }
 
 export interface IdentityVerificationTestResult {
@@ -229,10 +231,12 @@ export type AuthSettings = {
 export type ContentSettings = {
   'console_setting.api_info': string
   'console_setting.announcements': string
+  'console_setting.notifications': string
   'console_setting.faq': string
   'console_setting.uptime_kuma_groups': string
   'console_setting.api_info_enabled': boolean
   'console_setting.announcements_enabled': boolean
+  'console_setting.notifications_enabled': boolean
   'console_setting.faq_enabled': boolean
   'console_setting.uptime_kuma_enabled': boolean
   DataExportEnabled: boolean
@@ -433,21 +437,21 @@ export type OperationsSettings = {
 export type SecuritySettings =
   import('./security/registration-abuse-schema').RegistrationAbuseOptions &
     import('./security/identity-verification-schema').IdentityVerificationOptions & {
-    ModelRequestRateLimitEnabled: boolean
-    ModelRequestRateLimitCount: number
-    ModelRequestRateLimitSuccessCount: number
-    ModelRequestRateLimitDurationMinutes: number
-    ModelRequestRateLimitGroup: string
-    'fetch_setting.enable_ssrf_protection': boolean
-    'fetch_setting.allow_private_ip': boolean
-    'fetch_setting.domain_filter_mode': boolean
-    'fetch_setting.ip_filter_mode': boolean
-    'fetch_setting.domain_list': string[]
-    'fetch_setting.ip_list': string[]
-    'fetch_setting.allowed_ports': number[]
-    'fetch_setting.apply_ip_filter_for_domain': boolean
-    'token_setting.max_user_tokens': number
-  }
+      ModelRequestRateLimitEnabled: boolean
+      ModelRequestRateLimitCount: number
+      ModelRequestRateLimitSuccessCount: number
+      ModelRequestRateLimitDurationMinutes: number
+      ModelRequestRateLimitGroup: string
+      'fetch_setting.enable_ssrf_protection': boolean
+      'fetch_setting.allow_private_ip': boolean
+      'fetch_setting.domain_filter_mode': boolean
+      'fetch_setting.ip_filter_mode': boolean
+      'fetch_setting.domain_list': string[]
+      'fetch_setting.ip_list': string[]
+      'fetch_setting.allowed_ports': number[]
+      'fetch_setting.apply_ip_filter_for_domain': boolean
+      'token_setting.max_user_tokens': number
+    }
 
 export type UpstreamChannel = {
   id: number

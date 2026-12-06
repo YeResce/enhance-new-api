@@ -27,6 +27,10 @@ import { useIdentityVerificationGate } from '@/stores/identity-verification-stor
 import { IdentityVerificationCard } from '../identity-verification-card'
 import { IdentityVerificationGate } from '../identity-verification-gate'
 
+const validEnterpriseCreditCode = '91350100M000100Y43'
+const validLegalRepresentativeName = '张三'
+const validLegalRepresentativeIdNumber = '11010519491231002X'
+
 const unverifiedStatus = {
   enabled: true,
   verified: false,
@@ -202,6 +206,77 @@ test('the drawer offers enterprise verification with its own fields', async () =
   expect(
     await screen.findByText('Real-name verification succeeded')
   ).toBeInTheDocument()
+})
+
+test('enterprise verification collects legal representative details when required', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        ...unverifiedStatus,
+        enterprise_requires_legal_representative: true,
+      },
+    },
+  })
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        verified: true,
+        verification_type: 'enterprise',
+        enterprise_name_masked: '示例******',
+        credit_code_masked: '9135**********0Y43',
+        verified_at: 1_700_000_000,
+      },
+    },
+  })
+
+  renderCard()
+  await screen.findByText('Not verified')
+  await user.click(screen.getByRole('button', { name: 'Verify now' }))
+  await screen.findByText('Choose a verification type')
+  await user.click(
+    screen.getByRole('button', { name: /Enterprise verification/ })
+  )
+  await screen.findByRole('textbox', { name: 'Legal representative name' })
+  await user.click(screen.getByRole('button', { name: 'Submit verification' }))
+  expect(
+    await screen.findByText('Enter the legal representative name')
+  ).toBeInTheDocument()
+  expect(post).not.toHaveBeenCalled()
+
+  await user.type(
+    screen.getByRole('textbox', { name: 'Enterprise name' }),
+    '示例科技有限公司'
+  )
+  await user.type(
+    screen.getByRole('textbox', { name: 'Unified social credit code' }),
+    validEnterpriseCreditCode
+  )
+  await user.type(
+    screen.getByRole('textbox', { name: 'Legal representative name' }),
+    validLegalRepresentativeName
+  )
+  await user.type(
+    screen.getByRole('textbox', { name: 'Legal representative ID number' }),
+    validLegalRepresentativeIdNumber
+  )
+  await user.click(screen.getByRole('button', { name: 'Submit verification' }))
+
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/user/identity-verification',
+      {
+        verification_type: 'enterprise',
+        enterprise_name: '示例科技有限公司',
+        credit_code: validEnterpriseCreditCode,
+        legal_person_name: validLegalRepresentativeName,
+        legal_person_id_number: validLegalRepresentativeIdNumber,
+      },
+      expect.anything()
+    )
+  )
 })
 
 test('a verified account cannot start another verification', async () => {

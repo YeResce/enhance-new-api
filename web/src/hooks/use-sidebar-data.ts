@@ -24,6 +24,7 @@ import {
   Crown,
   FileText,
   FlaskConical,
+  Gift,
   Key,
   LayoutDashboard,
   ListTodo,
@@ -44,7 +45,9 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarBadges, SidebarData } from '@/components/layout/types'
+import { hasPermission } from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 /**
  * Root navigation groups for the application sidebar.
@@ -54,6 +57,7 @@ import { ROLE } from '@/lib/roles'
  */
 export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
   const { t } = useTranslation()
+  const user = useAuthStore((state) => state.auth.user)
 
   return {
     navGroups: [
@@ -145,6 +149,11 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             url: '/security',
             icon: ShieldCheck,
           },
+          {
+            title: t('Support tickets'),
+            url: '/tickets',
+            icon: MessageSquare,
+          },
         ],
       },
       {
@@ -169,8 +178,18 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
           {
             title: t('Redemption Codes'),
             url: '/redemption-codes',
-            icon: Ticket,
+            icon: Gift,
           },
+          ...(hasPermission(user, 'support_ticket', 'read')
+            ? [
+                {
+                  title: t('Support tickets'),
+                  url: '/admin/tickets',
+                  icon: Ticket,
+                  requiredRole: ROLE.ADMIN,
+                },
+              ]
+            : []),
           {
             title: t('Subscriptions'),
             url: '/subscriptions',

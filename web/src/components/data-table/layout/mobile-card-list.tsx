@@ -42,6 +42,7 @@ import { useTranslation } from 'react-i18next'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
@@ -59,6 +60,12 @@ interface MobileCardListProps<TData> {
   isLoading?: boolean
   emptyTitle?: string
   emptyDescription?: string
+  /**
+   * Empty-state action content (e.g. a Create or Retry button). Mirrors the
+   * `emptyAction` slot of the desktop table/card empty states so the action
+   * stays reachable at the mobile breakpoint.
+   */
+  emptyAction?: React.ReactNode
   getRowKey?: (row: Row<TData>) => string | number
   getRowClassName?: (row: Row<TData>) => string | undefined
 }
@@ -122,6 +129,7 @@ export function MobileCardList<TData>(props: MobileCardListProps<TData>) {
     isLoading = false,
     emptyTitle,
     emptyDescription,
+    emptyAction,
     getRowKey,
     getRowClassName,
   } = props
@@ -154,6 +162,7 @@ export function MobileCardList<TData>(props: MobileCardListProps<TData>) {
             <EmptyTitle>{resolvedEmptyTitle}</EmptyTitle>
             <EmptyDescription>{resolvedEmptyDescription}</EmptyDescription>
           </EmptyHeader>
+          {emptyAction != null && <EmptyContent>{emptyAction}</EmptyContent>}
         </Empty>
       </div>
     )

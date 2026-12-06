@@ -116,6 +116,7 @@ describe('security sidebar visibility', () => {
       'Team',
       'Profile',
       'Security & Access',
+      'Support tickets',
     ])
     expect(
       result.current

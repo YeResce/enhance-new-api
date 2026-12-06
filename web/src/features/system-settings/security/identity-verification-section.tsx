@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Loader2 } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
@@ -38,6 +38,7 @@ import { Input } from '@/components/ui/input'
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
@@ -62,13 +63,16 @@ import { useSettingsForm } from '../hooks/use-settings-form'
 import { useUpdateOption } from '../hooks/use-update-option'
 import type { IdentityVerificationTestResult } from '../types'
 import {
+  IDENTITY_VERIFICATION_ENTERPRISE_PRESETS,
+  IDENTITY_VERIFICATION_PRESETS,
+} from './identity-verification-presets'
+import {
   IDENTITY_VERIFICATION_ACTIONS,
   identityVerificationSchema,
   type IdentityVerificationAction,
   type IdentityVerificationOptions,
   type IdentityVerificationValues,
 } from './identity-verification-schema'
-import { IDENTITY_VERIFICATION_PRESETS } from './identity-verification-presets'
 
 const READ_ONLY_KEYS = new Set(['api_key_configured', 'sign_secret_configured'])
 
@@ -79,22 +83,31 @@ export function IdentityVerificationSection(props: {
   const update = useUpdateOption()
   const [testName, setTestName] = useState('')
   const [testIdNumber, setTestIdNumber] = useState('')
-  const [testType, setTestType] = useState<'personal' | 'enterprise'>('personal')
+  const [testType, setTestType] = useState<'personal' | 'enterprise'>(
+    'personal'
+  )
   const [testEnterpriseName, setTestEnterpriseName] = useState('')
   const [testCreditCode, setTestCreditCode] = useState('')
+  const [testLegalPersonName, setTestLegalPersonName] = useState('')
+  const [testLegalPersonIdNumber, setTestLegalPersonIdNumber] = useState('')
   const [testing, setTesting] = useState(false)
   const [presetId, setPresetId] = useState('')
+  const [enterprisePresetId, setEnterprisePresetId] = useState('')
   const [testResult, setTestResult] =
     useState<IdentityVerificationTestResult | null>(null)
 
-  const values = Object.fromEntries(
-    Object.entries(props.defaultValues)
-      .filter(([key]) => key.startsWith('identity_verification_setting.'))
-      .map(([key, value]) => [
-        key.slice('identity_verification_setting.'.length),
-        value,
-      ])
-  ) as IdentityVerificationValues
+  const values = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(props.defaultValues)
+          .filter(([key]) => key.startsWith('identity_verification_setting.'))
+          .map(([key, value]) => [
+            key.slice('identity_verification_setting.'.length),
+            value,
+          ])
+      ) as IdentityVerificationValues,
+    [props.defaultValues]
+  )
 
   const { form, handleSubmit, isDirty, isSubmitting } =
     useSettingsForm<IdentityVerificationValues>({
@@ -140,9 +153,28 @@ export function IdentityVerificationSection(props: {
       },
     })
 
+  const enterpriseBodyTemplate = form.watch('enterprise_body_template')
+  const enterpriseRequiresLegalPerson =
+    enterpriseBodyTemplate.includes('{{legal_person_name}}') ||
+    enterpriseBodyTemplate.includes('{{legal_person_id_number}}')
+
   const applyPreset = (id: string) => {
     setPresetId(id)
     const preset = IDENTITY_VERIFICATION_PRESETS.find((item) => item.id === id)
+    if (!preset) return
+    for (const [key, value] of Object.entries(preset.values)) {
+      form.setValue(key as keyof IdentityVerificationValues, value as never, {
+        shouldDirty: true,
+        shouldTouch: true,
+      })
+    }
+  }
+
+  const applyEnterprisePreset = (id: string) => {
+    setEnterprisePresetId(id)
+    const preset = IDENTITY_VERIFICATION_ENTERPRISE_PRESETS.find(
+      (item) => item.id === id
+    )
     if (!preset) return
     for (const [key, value] of Object.entries(preset.values)) {
       form.setValue(key as keyof IdentityVerificationValues, value as never, {
@@ -163,6 +195,14 @@ export function IdentityVerificationSection(props: {
               verification_type: 'enterprise',
               enterprise_name: testEnterpriseName.trim(),
               credit_code: testCreditCode.trim().toUpperCase(),
+              ...(enterpriseRequiresLegalPerson
+                ? {
+                    legal_person_name: testLegalPersonName.trim(),
+                    legal_person_id_number: testLegalPersonIdNumber
+                      .trim()
+                      .toUpperCase(),
+                  }
+                : {}),
             }
           : {
               verification_type: 'personal',
@@ -512,7 +552,11 @@ export function IdentityVerificationSection(props: {
                   <FormItem>
                     <FormLabel>{t('API key prefix')}</FormLabel>
                     <FormControl>
-                      <Input placeholder='Bearer ' autoComplete='off' {...field} />
+                      <Input
+                        placeholder='Bearer '
+                        autoComplete='off'
+                        {...field}
+                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -651,7 +695,11 @@ export function IdentityVerificationSection(props: {
                   <FormItem>
                     <FormLabel>{t('Provider message path')}</FormLabel>
                     <FormControl>
-                      <Input placeholder='message' autoComplete='off' {...field} />
+                      <Input
+                        placeholder='message'
+                        autoComplete='off'
+                        {...field}
+                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -711,6 +759,43 @@ export function IdentityVerificationSection(props: {
                 )}
               </p>
             </div>
+            <div className='grid max-w-md gap-1.5'>
+              <label
+                className='text-sm font-medium'
+                htmlFor='identity-verification-enterprise-preset'
+              >
+                {t('Enterprise provider preset')}
+              </label>
+              <Select
+                value={enterprisePresetId}
+                onValueChange={(value) => {
+                  if (value) applyEnterprisePreset(value)
+                }}
+                disabled={isSubmitting}
+              >
+                <SelectTrigger id='identity-verification-enterprise-preset'>
+                  <SelectValue
+                    placeholder={t('Select a preset to fill the fields')}
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {IDENTITY_VERIFICATION_ENTERPRISE_PRESETS.map((preset) => (
+                      <SelectItem key={preset.id} value={preset.id}>
+                        {t(preset.label)}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              {enterprisePresetId === 'apispace-enterprise-four' ? (
+                <p className='text-muted-foreground text-xs'>
+                  {t(
+                    'APISpace: get the X-APISpace-Token from the APISpace console and paste it into API Key below, then save and test the interface.'
+                  )}
+                </p>
+              ) : null}
+            </div>
             <SettingsFormGrid>
               <SettingsFormGridItem span='full'>
                 <FormField
@@ -736,7 +821,9 @@ export function IdentityVerificationSection(props: {
                 name='enterprise_content_type'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Enterprise request content type')}</FormLabel>
+                    <FormLabel>
+                      {t('Enterprise request content type')}
+                    </FormLabel>
                     <Select
                       value={field.value}
                       onValueChange={field.onChange}
@@ -769,7 +856,11 @@ export function IdentityVerificationSection(props: {
                       {t('Enterprise response success path')}
                     </FormLabel>
                     <FormControl>
-                      <Input placeholder='data.valid' autoComplete='off' {...field} />
+                      <Input
+                        placeholder='data.valid'
+                        autoComplete='off'
+                        {...field}
+                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -795,9 +886,15 @@ export function IdentityVerificationSection(props: {
                 name='enterprise_message_path'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Enterprise provider message path')}</FormLabel>
+                    <FormLabel>
+                      {t('Enterprise provider message path')}
+                    </FormLabel>
                     <FormControl>
-                      <Input placeholder='message' autoComplete='off' {...field} />
+                      <Input
+                        placeholder='message'
+                        autoComplete='off'
+                        {...field}
+                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -826,13 +923,15 @@ export function IdentityVerificationSection(props: {
                   name='enterprise_body_template'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('Enterprise request body template')}</FormLabel>
+                      <FormLabel>
+                        {t('Enterprise request body template')}
+                      </FormLabel>
                       <FormControl>
                         <Textarea rows={3} className='font-mono' {...field} />
                       </FormControl>
                       <FormDescription>
                         {t(
-                          'Supported placeholders: enterprise_name, credit_code, request_id, timestamp'
+                          'Supported placeholders: enterprise_name, credit_code, legal_person_name, legal_person_id_number, request_id, timestamp'
                         )}
                       </FormDescription>
                       <FormMessage />
@@ -951,7 +1050,9 @@ export function IdentityVerificationSection(props: {
               <div className='grid gap-2 sm:grid-cols-2'>
                 <Input
                   value={testEnterpriseName}
-                  onChange={(event) => setTestEnterpriseName(event.target.value)}
+                  onChange={(event) =>
+                    setTestEnterpriseName(event.target.value)
+                  }
                   placeholder={t('Sample enterprise name')}
                   autoComplete='off'
                 />
@@ -961,6 +1062,29 @@ export function IdentityVerificationSection(props: {
                   placeholder={t('Sample unified social credit code')}
                   autoComplete='off'
                 />
+                {enterpriseRequiresLegalPerson ? (
+                  <>
+                    <Input
+                      aria-label={t('Sample legal representative name')}
+                      value={testLegalPersonName}
+                      onChange={(event) =>
+                        setTestLegalPersonName(event.target.value)
+                      }
+                      placeholder={t('Sample legal representative name')}
+                      autoComplete='off'
+                    />
+                    <Input
+                      aria-label={t('Sample legal representative ID number')}
+                      value={testLegalPersonIdNumber}
+                      onChange={(event) =>
+                        setTestLegalPersonIdNumber(event.target.value)
+                      }
+                      placeholder={t('Sample legal representative ID number')}
+                      autoComplete='off'
+                      maxLength={18}
+                    />
+                  </>
+                ) : null}
               </div>
             ) : (
               <div className='grid gap-2 sm:grid-cols-2'>
@@ -986,7 +1110,11 @@ export function IdentityVerificationSection(props: {
                 disabled={
                   testing ||
                   (testType === 'enterprise'
-                    ? !testEnterpriseName.trim() || !testCreditCode.trim()
+                    ? !testEnterpriseName.trim() ||
+                      !testCreditCode.trim() ||
+                      (enterpriseRequiresLegalPerson &&
+                        (!testLegalPersonName.trim() ||
+                          !testLegalPersonIdNumber.trim()))
                     : !testName.trim() || !testIdNumber.trim())
                 }
               >

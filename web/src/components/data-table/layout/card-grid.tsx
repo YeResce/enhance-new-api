@@ -41,6 +41,7 @@ import { useTranslation } from 'react-i18next'
 
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
@@ -71,6 +72,12 @@ export interface DataTableCardGridProps<TData> {
   emptyTitle?: string
   emptyDescription?: string
   emptyIcon?: React.ReactNode
+  /**
+   * Empty-state action content (e.g. a Create or Retry button). Mirrors the
+   * `emptyAction` slot of the table/mobile empty states so the action stays
+   * reachable when the card view is the active layout.
+   */
+  emptyAction?: React.ReactNode
   getRowKey?: (row: Row<TData>) => string | number
   getRowClassName?: (row: Row<TData>) => string | undefined
   /**
@@ -169,6 +176,9 @@ export function DataTableCardGrid<TData>(props: DataTableCardGridProps<TData>) {
             <EmptyTitle>{resolvedEmptyTitle}</EmptyTitle>
             <EmptyDescription>{resolvedEmptyDescription}</EmptyDescription>
           </EmptyHeader>
+          {props.emptyAction != null && (
+            <EmptyContent>{props.emptyAction}</EmptyContent>
+          )}
         </Empty>
       </div>
     )

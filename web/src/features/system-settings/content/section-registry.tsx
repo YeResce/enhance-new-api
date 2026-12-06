@@ -24,6 +24,7 @@ import { ChatSettingsSection } from './chat-settings-section'
 import { DashboardSection } from './dashboard-section'
 import { DrawingSettingsSection } from './drawing-settings-section'
 import { FAQSection } from './faq-section'
+import { NotificationsSection } from './notifications-section'
 import { UptimeKumaSection } from './uptime-kuma-section'
 
 /**
@@ -60,6 +61,16 @@ const CONTENT_SECTIONS = [
       <AnnouncementsSection
         enabled={settings['console_setting.announcements_enabled']}
         data={settings['console_setting.announcements']}
+      />
+    ),
+  },
+  {
+    id: 'notifications',
+    titleKey: 'Notifications',
+    build: (settings: ContentSettings) => (
+      <NotificationsSection
+        enabled={settings['console_setting.notifications_enabled']}
+        data={settings['console_setting.notifications']}
       />
     ),
   },

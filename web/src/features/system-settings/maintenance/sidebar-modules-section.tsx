@@ -144,6 +144,10 @@ export function SidebarModulesSection({
         title: t('Security & Access'),
         description: t('Manage your security settings and account access'),
       },
+      supportTickets: {
+        title: t('Support tickets'),
+        description: t('View and respond to your support requests.'),
+      },
     },
     admin: {
       channel: {
@@ -157,6 +161,10 @@ export function SidebarModulesSection({
       redemption: {
         title: t('Redeem codes'),
         description: t('Create and review invite or credit codes.'),
+      },
+      supportTickets: {
+        title: t('Support tickets'),
+        description: t('Review and respond to customer support requests.'),
       },
       user: {
         title: t('Users'),
