@@ -10,6 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 
 import {
@@ -73,6 +74,8 @@ export function ServiceDisplayEditor(props: Props) {
           ...defaultServiceDisplayConfig(props.kind),
           style: config.style,
           theme: config.theme,
+          popular: config.popular,
+          usage_reference_price: config.usage_reference_price,
         }
       : config
 
@@ -156,6 +159,39 @@ export function ServiceDisplayEditor(props: Props) {
         </div>
       </div>
 
+      <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
+        <div className='flex items-center justify-between gap-3 rounded-md border p-3'>
+          <Label htmlFor='display-popular'>{t('Mark as most popular')}</Label>
+          <Switch
+            id='display-popular'
+            checked={config.popular}
+            onCheckedChange={(popular) => updateConfig({ popular })}
+          />
+        </div>
+        <div className='space-y-1'>
+          <Label htmlFor='usage-reference-price'>
+            {props.kind === 'team'
+              ? t('Pay-as-you-go reference price per seat per month')
+              : t('Pay-as-you-go reference price for this plan period')}
+          </Label>
+          <Input
+            id='usage-reference-price'
+            type='number'
+            min='0'
+            step='0.01'
+            value={config.usage_reference_price || ''}
+            onChange={(event) =>
+              updateConfig({
+                usage_reference_price: Math.max(
+                  0,
+                  Number(event.target.value) || 0
+                ),
+              })
+            }
+          />
+        </div>
+      </div>
+
       {config.mode !== 'preset' && (
         <>
           <div className='space-y-1'>
@@ -219,6 +255,10 @@ export function ServiceDisplayEditor(props: Props) {
         <ServiceDisplayCard
           {...props.sample}
           config={previewConfig}
+          marketingDisplay={{
+            enabled: true,
+            modules: ['savings', 'highlights'],
+          }}
           purchaseLabel={t('Subscribe Now')}
           preview
         />

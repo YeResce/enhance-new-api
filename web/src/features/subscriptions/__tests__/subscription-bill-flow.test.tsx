@@ -139,7 +139,7 @@ it('shows active subscriptions without exposing plan purchases', async () => {
     screen.getByRole('heading', { name: 'Subscription Management' })
   ).toBeVisible()
   expect(screen.getByText('Subscriptions')).toBeVisible()
-  expect(screen.getByText('Billing Preference')).toBeVisible()
+  expect(screen.getByText('Subscription Billing Preference')).toBeVisible()
   expect(within(active).getByText('Active')).toBeVisible()
   expect(screen.getByRole('tab', { name: 'Active (1)' })).toHaveAttribute(
     'aria-selected',
@@ -183,14 +183,17 @@ it('shows the empty subscription state without a plan purchase entry', async () 
   await renderPage()
 
   expect(await screen.findByText('No active subscription')).toBeVisible()
-  expect(screen.getByText('Billing Preference')).toBeVisible()
+  expect(screen.getByText('Subscription Billing Preference')).toBeVisible()
   const preference = screen.getByRole('combobox', {
-    name: 'Billing Preference',
+    name: 'Subscription Billing Preference',
   })
   expect(preference).toHaveAccessibleDescription(
     /Wallet will be used automatically/
   )
   await userEvent.click(preference)
+  expect(
+    screen.queryByRole('option', { name: 'Independent Billing' })
+  ).not.toBeInTheDocument()
   expect(
     screen.getByRole('option', { name: /Subscription Only/ })
   ).toHaveAttribute('aria-disabled', 'true')
@@ -235,7 +238,7 @@ it('retries a failed subscription load and shows an unlimited plan without a usa
   expect(within(active).getByText('Unlimited')).toBeVisible()
   expect(within(active).queryByRole('progressbar')).not.toBeInTheDocument()
   expect(
-    screen.getByRole('combobox', { name: 'Billing Preference' })
+    screen.getByRole('combobox', { name: 'Subscription Billing Preference' })
   ).toHaveTextContent('Wallet Only')
 })
 
@@ -258,7 +261,7 @@ it('keeps the saved billing preference when an update is rejected', async () => 
   })
   await renderPage()
   const preference = await screen.findByRole('combobox', {
-    name: 'Billing Preference',
+    name: 'Subscription Billing Preference',
   })
   const user = userEvent.setup()
   preference.focus()
@@ -273,4 +276,56 @@ it('keeps the saved billing preference when an update is rejected', async () => 
   await waitFor(() =>
     expect(preference).toHaveTextContent('Subscription First')
   )
+})
+
+it('shows subscription key actions after confirming independent billing', async () => {
+  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data:
+        url === '/api/subscription/plans'
+          ? []
+          : {
+              billing_preference: 'wallet_only',
+              independent_billing_enabled: true,
+              subscriptions: [{ subscription: activeSubscription }],
+              all_subscriptions: [{ subscription: activeSubscription }],
+            },
+    },
+  }))
+  const tokens = [{ id: 8, name: 'Personal key', status: 1 }]
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValueOnce({
+      data: { success: true, data: { confirmation_required: true, tokens } },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: { billing_preference: 'subscription_independent' },
+      },
+    })
+  await renderPage()
+  const user = userEvent.setup()
+  await user.click(
+    await screen.findByRole('combobox', {
+      name: 'Subscription Billing Preference',
+    })
+  )
+  await user.click(
+    await screen.findByRole('option', { name: 'Independent Billing' })
+  )
+  const dialog = await screen.findByRole('alertdialog')
+  expect(within(dialog).getByText('Personal key')).toBeVisible()
+  await user.click(within(dialog).getByRole('button', { name: 'Continue' }))
+  expect(put).toHaveBeenLastCalledWith('/api/subscription/self/preference', {
+    billing_preference: 'subscription_independent',
+    confirmed_tokens: tokens,
+  })
+  expect(
+    await screen.findByRole('button', { name: 'Copy subscription API key' })
+  ).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Reset subscription API key' })
+  ).toBeVisible()
 })

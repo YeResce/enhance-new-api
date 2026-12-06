@@ -18,16 +18,30 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Row } from '@tanstack/react-table'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
 import { useEffect } from 'react'
+import { I18nextProvider } from 'react-i18next'
+import { toast } from 'sonner'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import zhTW from '@/i18n/locales/zh-TW.json'
+import zhCN from '@/i18n/locales/zh.json'
 import { api } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
 
+import { USER_ROLE } from '../../constants'
 import type { User } from '../../types'
 import { DataTableRowActions } from '../data-table-row-actions'
 import { UsersDeleteDialog } from '../users-delete-dialog'
+import { UsersPrimaryButtons } from '../users-primary-buttons'
 import { UsersProvider, useUsers } from '../users-provider'
 
 const target: User = {
@@ -42,7 +56,11 @@ const target: User = {
   group: 'default',
 }
 
-function mockVerification(scope: string, proofToken: string) {
+function mockVerification(
+  scope: string,
+  proofToken: string,
+  getResponse?: (url: string) => unknown
+) {
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     if (url === '/api/verify/methods') {
       return {
@@ -57,7 +75,7 @@ function mockVerification(scope: string, proofToken: string) {
         },
       }
     }
-    return { data: { success: true, data: [] } }
+    return { data: { success: true, data: getResponse?.(url) ?? [] } }
   })
   return {
     data: {
@@ -104,6 +122,7 @@ async function completeTwoFactorVerification() {
 
 afterEach(() => {
   cleanup()
+  useAuthStore.getState().auth.reset()
   vi.restoreAllMocks()
 })
 
@@ -198,3 +217,181 @@ it('disabling a user from the row menu binds the proof to the user and action', 
     expect.anything()
   )
 })
+
+it('cancels an unverified account’s pending request with proof bound to that request', async () => {
+  useAuthStore.getState().auth.setUser({
+    id: 1,
+    username: 'admin',
+    role: USER_ROLE.ADMIN,
+  })
+  const proof = mockVerification('admin.user.restriction', 'cancel-proof')
+  const post = vi.spyOn(api, 'post').mockResolvedValue(proof)
+  const del = vi.spyOn(api, 'delete').mockResolvedValue({
+    data: { success: true },
+  })
+  const row = {
+    original: { ...target, require_identity_id: 15, identity_verified: 0 },
+  } as Row<User>
+  renderInProvider(<DataTableRowActions row={row} />)
+
+  const action = 'Cancel real-name verification requirement'
+  await userEvent.click(screen.getByRole('button', { name: 'Open menu' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: action }))
+  const confirm = await screen.findByRole('alertdialog', { name: action })
+  await userEvent.click(within(confirm).getByRole('button', { name: action }))
+  expect(del).not.toHaveBeenCalled()
+  await completeTwoFactorVerification()
+
+  expect(post).toHaveBeenCalledWith(
+    '/api/verify',
+    expect.objectContaining({
+      scope: 'admin.user.restriction',
+      context: { user_id: 2, action: 'cancel_identity', reference: '15' },
+    }),
+    expect.anything()
+  )
+  await waitFor(() =>
+    expect(del).toHaveBeenCalledWith(
+      '/api/user/2/identity-requirement',
+      expect.objectContaining({
+        data: { request_id: 15 },
+        headers: { 'X-Security-Proof': 'cancel-proof' },
+        singleUseAuthorization: true,
+      })
+    )
+  )
+})
+
+it.each([
+  { status: 'verified', identityVerified: 1, requestId: 15 },
+  { status: 'without a pending request', identityVerified: 0, requestId: 0 },
+])(
+  'hides cancellation for an account $status',
+  async ({ identityVerified, requestId }) => {
+    useAuthStore.getState().auth.setUser({
+      id: 1,
+      username: 'admin',
+      role: USER_ROLE.ADMIN,
+    })
+    renderInProvider(
+      <DataTableRowActions
+        row={
+          {
+            original: {
+              ...target,
+              require_identity_id: requestId,
+              identity_verified: identityVerified,
+            },
+          } as Row<User>
+        }
+      />
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: 'Open menu' }))
+    const menu = await screen.findByRole('menu')
+    expect(
+      within(menu).queryByRole('menuitem', {
+        name: 'Cancel real-name verification requirement',
+      })
+    ).not.toBeInTheDocument()
+  }
+)
+
+it('previews sitewide verification and reports the actual result after step-up', async () => {
+  useAuthStore.getState().auth.setUser({
+    id: 1,
+    username: 'root',
+    role: USER_ROLE.ROOT,
+  })
+  const submission = '0ebd7ecb-22cb-4d3e-9927-d2fa10839b62'
+  vi.spyOn(crypto, 'randomUUID').mockReturnValue(submission)
+  const proof = mockVerification(
+    'admin.user.restriction',
+    'restriction-proof',
+    (url) => {
+      expect(url).toBe('/api/user/identity-requirement/preview')
+      return { affected: 8 }
+    }
+  )
+  const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
+    if (url === '/api/verify') return proof
+    expect(url).toBe('/api/user/identity-requirement')
+    return { data: { success: true, data: { id: 13, affected: 7 } } }
+  })
+  const success = vi.spyOn(toast, 'success')
+  renderInProvider(<UsersPrimaryButtons />)
+
+  const action = 'Require verification sitewide'
+  await userEvent.click(screen.getByRole('button', { name: action }))
+  const confirm = await screen.findByRole('alertdialog', { name: action })
+  expect(
+    within(confirm).getByText(/Estimated accounts affected: 8/)
+  ).toBeVisible()
+  await userEvent.click(within(confirm).getByRole('button', { name: action }))
+  expect(post).not.toHaveBeenCalled()
+  await completeTwoFactorVerification()
+
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/user/identity-requirement',
+      { submission },
+      expect.objectContaining({
+        headers: { 'X-Security-Proof': 'restriction-proof' },
+        singleUseAuthorization: true,
+      })
+    )
+  )
+  expect(post).toHaveBeenCalledWith(
+    '/api/verify',
+    expect.objectContaining({
+      scope: 'admin.user.restriction',
+      context: {
+        user_id: 0,
+        action: 'require_identity',
+        reference: submission,
+      },
+    }),
+    expect.anything()
+  )
+  expect(success).toHaveBeenCalledWith(
+    'Verification request #13 affected 7 accounts.'
+  )
+})
+
+it.each([
+  {
+    lng: 'zhCN',
+    title: '发起全站实名认证',
+    description: '预计影响 8 个账户。提交时会计算实际人数。',
+  },
+  {
+    lng: 'zhTW',
+    title: '發起全站實名認證',
+    description: '預計影響 8 個帳戶。提交時會計算實際人數。',
+  },
+])(
+  'localizes the sitewide verification preview in $lng',
+  async ({ lng, title, description }) => {
+    const i18n = createInstance()
+    await i18n.init({ lng, resources: { zhCN, zhTW }, nsSeparator: false })
+    useAuthStore.getState().auth.setUser({
+      id: 1,
+      username: 'root',
+      role: USER_ROLE.ROOT,
+    })
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: { affected: 8 } },
+    })
+    renderInProvider(
+      <I18nextProvider i18n={i18n}>
+        <UsersPrimaryButtons />
+      </I18nextProvider>
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: title }))
+
+    const confirm = await screen.findByRole('alertdialog', { name: title })
+    expect(within(confirm).getByText(description)).toBeVisible()
+    expect(within(confirm).getByRole('button', { name: title })).toBeVisible()
+  }
+)

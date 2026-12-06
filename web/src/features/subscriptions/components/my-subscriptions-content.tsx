@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ArcoCard } from '@/components/arco'
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
@@ -44,7 +45,11 @@ import {
   getSelfSubscriptionFull,
   updateBillingPreference,
 } from '../api'
-import type { PlanRecord, UserSubscriptionRecord } from '../types'
+import type {
+  PlanRecord,
+  SubscriptionTokenPreview,
+  UserSubscriptionRecord,
+} from '../types'
 import { MySubscriptionCard } from './my-subscription-card'
 
 export function MySubscriptionsContent() {
@@ -58,6 +63,10 @@ export function MySubscriptionsContent() {
   >([])
   const [billingPreference, setBillingPreference] =
     useState('subscription_first')
+  const [independentEnabled, setIndependentEnabled] = useState(false)
+  const [suspensionPreview, setSuspensionPreview] = useState<
+    SubscriptionTokenPreview[] | null
+  >(null)
   const [loading, setLoading] = useState(true)
   const [hasLoadedSubscriptions, setHasLoadedSubscriptions] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
@@ -67,6 +76,7 @@ export function MySubscriptionsContent() {
     try {
       const res = requireServerSuccess(await getSelfSubscriptionFull())
       if (res.data) {
+        setIndependentEnabled(res.data.independent_billing_enabled === true)
         setBillingPreference(
           res.data.billing_preference || 'subscription_first'
         )
@@ -102,12 +112,22 @@ export function MySubscriptionsContent() {
     }
   }
 
-  const handlePreferenceChange = async (pref: string) => {
+  const handlePreferenceChange = async (
+    pref: string,
+    confirmed?: SubscriptionTokenPreview[]
+  ) => {
     const previous = billingPreference
     setSavingPreference(true)
-    setBillingPreference(pref)
+    if (pref !== 'subscription_independent') setBillingPreference(pref)
     try {
-      const res = requireServerSuccess(await updateBillingPreference(pref))
+      const res = requireServerSuccess(
+        await updateBillingPreference(pref, confirmed)
+      )
+      if (res.data?.confirmation_required) {
+        setSuspensionPreview(res.data.tokens ?? [])
+        return
+      }
+      setSuspensionPreview(null)
       setBillingPreference(res.data?.billing_preference || pref)
       toast.success(t('Updated successfully'))
     } catch (error) {
@@ -152,6 +172,8 @@ export function MySubscriptionsContent() {
   ]
 
   const noActive = activeSubscriptions.length === 0
+  const independent =
+    independentEnabled && billingPreference === 'subscription_independent'
   const preferences = [
     {
       value: 'subscription_first',
@@ -166,11 +188,22 @@ export function MySubscriptionsContent() {
     },
     { value: 'wallet_only', label: t('Wallet Only') },
   ]
+  if (independentEnabled) {
+    preferences.push({
+      value: 'subscription_independent',
+      label: t('Independent Billing'),
+      disabled: noActive && !independent,
+    })
+  }
   const selectedPreference = preferences.find(
     ({ value }) => value === billingPreference
   )
   let preferenceNote: string | undefined
-  if (selectedPreference?.disabled) {
+  if (independent) {
+    preferenceNote = t(
+      'Use the API key on each subscription to spend only that subscription’s quota. Personal API keys are suspended.'
+    )
+  } else if (selectedPreference?.disabled) {
     preferenceNote =
       billingPreference === 'subscription_only'
         ? t(
@@ -274,6 +307,7 @@ export function MySubscriptionsContent() {
                           subscription={subscription}
                           planTitle={planTitleMap.get(subscription.plan_id)}
                           active={value === 'active'}
+                          independentBilling={independent}
                         />
                       </li>
                     ))}
@@ -290,7 +324,7 @@ export function MySubscriptionsContent() {
           aria-labelledby='billing-preference-heading'
           title={
             <span id='billing-preference-heading'>
-              {t('Billing Preference')}
+              {t('Subscription Billing Preference')}
             </span>
           }
           icon={
@@ -360,6 +394,33 @@ export function MySubscriptionsContent() {
           )}
         </ArcoCard>
       )}
+      <ConfirmDialog
+        open={suspensionPreview !== null}
+        onOpenChange={(open) => {
+          if (!open && !savingPreference) setSuspensionPreview(null)
+        }}
+        title={t('Enable independent billing')}
+        desc={t(
+          'Independent billing uses a separate API key for each subscription and suspends your personal API keys.'
+        )}
+        isLoading={savingPreference}
+        handleConfirm={() => {
+          if (suspensionPreview) {
+            void handlePreferenceChange(
+              'subscription_independent',
+              suspensionPreview
+            )
+          }
+        }}
+      >
+        {suspensionPreview && suspensionPreview.length > 0 && (
+          <ul className='max-h-40 list-disc overflow-auto ps-5 text-sm wrap-anywhere'>
+            {suspensionPreview.map((token) => (
+              <li key={token.id}>{token.name}</li>
+            ))}
+          </ul>
+        )}
+      </ConfirmDialog>
     </div>
   )
 }

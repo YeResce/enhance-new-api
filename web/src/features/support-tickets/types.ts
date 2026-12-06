@@ -76,6 +76,13 @@ export interface SupportTicketDetail {
   messages: SupportTicketMessage[]
   username?: string
   assignee_name?: string
+  appeal?: {
+    id: number
+    reason: string
+    decision?: 'approved' | 'rejected'
+    decision_note?: string
+    active: boolean
+  }
 }
 
 export interface SupportTicketPage {

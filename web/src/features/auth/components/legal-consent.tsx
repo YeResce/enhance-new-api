@@ -22,28 +22,18 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
 
-import type { SystemStatus } from '../types'
-
 interface LegalConsentProps {
-  status: SystemStatus | null
   checked: boolean
   onCheckedChange: (nextValue: boolean) => void
   className?: string
 }
 
 export function LegalConsent({
-  status,
   checked,
   onCheckedChange,
   className,
 }: LegalConsentProps) {
   const { t } = useTranslation()
-  const hasUserAgreement = Boolean(status?.user_agreement_enabled)
-  const hasPrivacyPolicy = Boolean(status?.privacy_policy_enabled)
-
-  if (!hasUserAgreement && !hasPrivacyPolicy) {
-    return null
-  }
 
   const handleChange = (value: boolean) => {
     onCheckedChange(value === true)
@@ -68,27 +58,23 @@ export function LegalConsent({
       >
         <span>
           {t('I have read and agree to the')}{' '}
-          {hasUserAgreement && (
-            <a
-              href='/user-agreement'
-              target='_blank'
-              rel='noopener noreferrer'
-              className='text-primary hover:underline'
-            >
-              {t('User Agreement')}
-            </a>
-          )}
-          {hasUserAgreement && hasPrivacyPolicy && ` ${t('and')} `}
-          {hasPrivacyPolicy && (
-            <a
-              href='/privacy-policy'
-              target='_blank'
-              rel='noopener noreferrer'
-              className='text-primary hover:underline'
-            >
-              {t('Privacy Policy')}
-            </a>
-          )}
+          <a
+            href='/user-agreement'
+            target='_blank'
+            rel='noopener noreferrer'
+            className='text-primary hover:underline'
+          >
+            {t('User Agreement')}
+          </a>{' '}
+          {t('and')}{' '}
+          <a
+            href='/privacy-policy'
+            target='_blank'
+            rel='noopener noreferrer'
+            className='text-primary hover:underline'
+          >
+            {t('Privacy Policy')}
+          </a>
           .
         </span>
       </Label>

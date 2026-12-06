@@ -107,13 +107,60 @@ export async function getUser(id: number): Promise<ApiResponse<User>> {
  * Reset a user's real-name verification so the identity can be verified again.
  */
 export async function resetUserIdentityVerification(
-  id: number
+  id: number,
+  proofToken: string
 ): Promise<ApiResponse> {
   const res = await api.post(
     `/api/user/${id}/identity-verification/reset`,
-    null
+    null,
+    securityProofConfig(proofToken)
   )
   return res.data
+}
+
+export async function changeAccountBan(
+  id: number,
+  payload: { reason: string } | { ban_id: number },
+  proofToken: string
+): Promise<ApiResponse> {
+  const path = `/api/user/${id}/ban`
+  const config = securityProofConfig(proofToken)
+  const response =
+    'ban_id' in payload
+      ? await api.delete(path, { ...config, data: payload })
+      : await api.post(path, payload, config)
+  return response.data
+}
+
+export async function previewPersonalIdentityRequirement(): Promise<
+  ApiResponse<{ affected: number }>
+> {
+  return (await api.get('/api/user/identity-requirement/preview')).data
+}
+
+export async function requirePersonalIdentity(
+  id: number,
+  submission: string,
+  proofToken: string
+): Promise<ApiResponse<{ id: number; affected: number }>> {
+  const path =
+    id === 0
+      ? '/api/user/identity-requirement'
+      : `/api/user/${id}/identity-requirement`
+  return (await api.post(path, { submission }, securityProofConfig(proofToken)))
+    .data
+}
+
+export async function cancelPersonalIdentityRequirement(
+  id: number,
+  requestId: number,
+  proofToken: string
+): Promise<ApiResponse> {
+  const response = await api.delete(`/api/user/${id}/identity-requirement`, {
+    ...securityProofConfig(proofToken),
+    data: { request_id: requestId },
+  })
+  return response.data
 }
 
 /**

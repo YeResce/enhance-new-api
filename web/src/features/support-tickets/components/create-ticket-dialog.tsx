@@ -59,6 +59,9 @@ import {
 type CreateTicketDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
+  appeal?: {
+    submit: (subject: string, body: string) => Promise<void>
+  }
 }
 
 export function CreateTicketDialog(props: CreateTicketDialogProps) {
@@ -77,14 +80,18 @@ export function CreateTicketDialog(props: CreateTicketDialogProps) {
 
     setSubmitting(true)
     try {
-      requireServerSuccess(
-        await createSupportTicket({
-          subject: subject.trim(),
-          category,
-          priority,
-          body: body.trim(),
-        })
-      )
+      if (props.appeal) {
+        await props.appeal.submit(subject.trim(), body.trim())
+      } else {
+        requireServerSuccess(
+          await createSupportTicket({
+            subject: subject.trim(),
+            category,
+            priority,
+            body: body.trim(),
+          })
+        )
+      }
       await queryClient.invalidateQueries({
         queryKey: ['support-tickets'],
       })
@@ -105,7 +112,9 @@ export function CreateTicketDialog(props: CreateTicketDialogProps) {
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent className='max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl'>
         <DialogHeader>
-          <DialogTitle>{t('Create a support ticket')}</DialogTitle>
+          <DialogTitle>
+            {t(props.appeal ? 'Appeal account ban' : 'Create a support ticket')}
+          </DialogTitle>
           <DialogDescription>
             {t('Describe the issue and the support team will follow up here.')}
           </DialogDescription>
@@ -125,63 +134,75 @@ export function CreateTicketDialog(props: CreateTicketDialogProps) {
                 onChange={(event) => setSubject(event.target.value)}
               />
             </Field>
-            <FieldSet>
-              <FieldLegend variant='label' id='support-ticket-category-label'>
-                {t('Category')}
-              </FieldLegend>
-              <ToggleGroup
-                aria-labelledby='support-ticket-category-label'
-                className='w-full flex-wrap'
-                spacing={1}
-                value={[category]}
-                onValueChange={(values) => {
-                  const nextCategory = values[0]
-                  if (
-                    SUPPORT_TICKET_CATEGORIES.includes(
-                      nextCategory as SupportTicketCategory
-                    )
-                  ) {
-                    setCategory(nextCategory as SupportTicketCategory)
-                  }
-                }}
-              >
-                {SUPPORT_TICKET_CATEGORIES.map((value) => (
-                  <ToggleGroupItem key={value} value={value} variant='outline'>
-                    {t(SUPPORT_TICKET_CATEGORY_LABELS[value])}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-            </FieldSet>
-            <FieldSet>
-              <FieldLegend variant='label' id='support-ticket-priority-label'>
-                {t('Priority')}
-              </FieldLegend>
-              <FieldDescription>
-                {t('Choose the priority that best describes your request.')}
-              </FieldDescription>
-              <ToggleGroup
-                aria-labelledby='support-ticket-priority-label'
-                className='w-full flex-wrap'
-                spacing={1}
-                value={[priority]}
-                onValueChange={(values) => {
-                  const nextPriority = values[0]
-                  if (
-                    SUPPORT_TICKET_PRIORITIES.includes(
-                      nextPriority as SupportTicketPriority
-                    )
-                  ) {
-                    setPriority(nextPriority as SupportTicketPriority)
-                  }
-                }}
-              >
-                {SUPPORT_TICKET_PRIORITIES.map((value) => (
-                  <ToggleGroupItem key={value} value={value} variant='outline'>
-                    {t(SUPPORT_TICKET_PRIORITY_LABELS[value])}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-            </FieldSet>
+            {!props.appeal && (
+              <FieldSet>
+                <FieldLegend variant='label' id='support-ticket-category-label'>
+                  {t('Category')}
+                </FieldLegend>
+                <ToggleGroup
+                  aria-labelledby='support-ticket-category-label'
+                  className='w-full flex-wrap'
+                  spacing={1}
+                  value={[category]}
+                  onValueChange={(values) => {
+                    const nextCategory = values[0]
+                    if (
+                      SUPPORT_TICKET_CATEGORIES.includes(
+                        nextCategory as SupportTicketCategory
+                      )
+                    ) {
+                      setCategory(nextCategory as SupportTicketCategory)
+                    }
+                  }}
+                >
+                  {SUPPORT_TICKET_CATEGORIES.map((value) => (
+                    <ToggleGroupItem
+                      key={value}
+                      value={value}
+                      variant='outline'
+                    >
+                      {t(SUPPORT_TICKET_CATEGORY_LABELS[value])}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              </FieldSet>
+            )}
+            {!props.appeal && (
+              <FieldSet>
+                <FieldLegend variant='label' id='support-ticket-priority-label'>
+                  {t('Priority')}
+                </FieldLegend>
+                <FieldDescription>
+                  {t('Choose the priority that best describes your request.')}
+                </FieldDescription>
+                <ToggleGroup
+                  aria-labelledby='support-ticket-priority-label'
+                  className='w-full flex-wrap'
+                  spacing={1}
+                  value={[priority]}
+                  onValueChange={(values) => {
+                    const nextPriority = values[0]
+                    if (
+                      SUPPORT_TICKET_PRIORITIES.includes(
+                        nextPriority as SupportTicketPriority
+                      )
+                    ) {
+                      setPriority(nextPriority as SupportTicketPriority)
+                    }
+                  }}
+                >
+                  {SUPPORT_TICKET_PRIORITIES.map((value) => (
+                    <ToggleGroupItem
+                      key={value}
+                      value={value}
+                      variant='outline'
+                    >
+                      {t(SUPPORT_TICKET_PRIORITY_LABELS[value])}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              </FieldSet>
+            )}
             <Field>
               <FieldLabel htmlFor='support-ticket-description'>
                 {t('Description')}

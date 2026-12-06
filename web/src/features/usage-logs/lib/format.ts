@@ -473,6 +473,10 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'user.2fa_backup_codes': 'Regenerated two-factor backup codes',
   'user.security_verify': 'Completed security verification',
   'user.identity_verify': 'Real-name verification',
+  'user.identity_required': 'Required personal real-name verification',
+  'user.ban': 'Banned an account',
+  'user.unban': 'Lifted an account ban',
+  'user.appeal_decision': 'Reviewed an account ban appeal',
   'user.identity_verification_reset':
     'Reset the real-name verification of user {{username}} (ID: {{id}})',
   'user.password_change': 'Account password change',

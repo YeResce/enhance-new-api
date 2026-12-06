@@ -53,6 +53,7 @@ const _systemInfoSchema = z.object({
   Logo: z.string().url().optional().or(z.literal('')),
   Footer: z.string().optional(),
   About: z.string().optional(),
+  DocsContent: z.string().optional(),
   HomePageContent: z.string().optional(),
   general_setting: z.object({
     docs_link: z.string(),
@@ -85,6 +86,7 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
     Logo: normalizeValue(defaultValues.Logo),
     Footer: normalizeValue(defaultValues.Footer),
     About: normalizeValue(defaultValues.About),
+    DocsContent: normalizeValue(defaultValues.DocsContent),
     HomePageContent: normalizeValue(defaultValues.HomePageContent),
     general_setting: {
       docs_link: normalizeValue(defaultValues.general_setting?.docs_link),
@@ -109,6 +111,7 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
     Logo: z.string().url().optional().or(z.literal('')),
     Footer: z.string().optional(),
     About: z.string().optional(),
+    DocsContent: z.string().optional(),
     HomePageContent: z.string().optional(),
     general_setting: z.object({
       docs_link: z.string(),
@@ -247,7 +250,34 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                       />
                     </FormControl>
                     <FormDescription>
-                      {t('Link to your documentation site')}
+                      {t(
+                        'Leave empty to use the built-in documentation page. Enter a URL to send the Docs link to your external documentation site.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='DocsContent'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Docs Content')}</FormLabel>
+                    <FormControl>
+                      <Textarea
+                        placeholder={t(
+                          'Override the built-in documentation with Markdown, HTML, or a URL (embedded as an iframe).'
+                        )}
+                        rows={6}
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Optional. When filled in, this content replaces the built-in /docs page. Leave empty to keep the built-in documentation.'
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>

@@ -169,6 +169,7 @@ export type SiteSettings = {
   Logo: string
   Footer: string
   About: string
+  DocsContent: string
   HomePageContent: string
   ServerAddress: string
   TaskPublicAddress: string
@@ -296,7 +297,9 @@ export type ModelSettings = {
 }
 
 export type BillingSettings = {
+  'subscription.marketing_display': string
   QuotaForNewUser: number
+  IndependentSubscriptionBillingEnabled: boolean
   QuotaForInviter: number
   QuotaForInvitee: number
   TopUpLink: string

@@ -41,6 +41,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuShortcut,
 } from '@/components/ui/dropdown-menu'
+import { Textarea } from '@/components/ui/textarea'
 import {
   Tooltip,
   TooltipContent,
@@ -50,8 +51,17 @@ import type { AdminUserManageAction } from '@/features/auth/secure-verification'
 import { UserSubscriptionsDialog } from '@/features/subscriptions/components/dialogs/user-subscriptions-dialog'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
+import { requireServerSuccess } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
-import { manageUser, resetUserPasskey, resetUserTwoFA } from '../api'
+import {
+  cancelPersonalIdentityRequirement,
+  changeAccountBan,
+  manageUser,
+  requirePersonalIdentity,
+  resetUserPasskey,
+  resetUserTwoFA,
+} from '../api'
 import {
   USER_STATUS,
   USER_ROLE,
@@ -88,6 +98,74 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const [resetTwoFAOpen, setResetTwoFAOpen] = useState(false)
   const [bindingDialogOpen, setBindingDialogOpen] = useState(false)
   const [subscriptionsDialogOpen, setSubscriptionsDialogOpen] = useState(false)
+  const [restriction, setRestriction] = useState<{
+    action: 'ban' | 'unban' | 'require_identity' | 'cancel_identity'
+    reference: string
+  } | null>(null)
+  const [reason, setReason] = useState('')
+  const [changingRestriction, setChangingRestriction] = useState(false)
+  const actorRole = useAuthStore((state) => state.auth.user?.role ?? 0)
+  const banId = user.active_ban_id ?? 0
+  const identityRequestId = user.require_identity_id ?? 0
+  const restrictionTitles = {
+    ban: 'Ban account',
+    unban: 'Unban account',
+    require_identity: 'Require personal real-name verification',
+    cancel_identity: 'Cancel real-name verification requirement',
+  } as const
+  const restrictionTitle = t(
+    restrictionTitles[restriction?.action ?? 'require_identity']
+  )
+
+  const handleRestriction = async () => {
+    if (!restriction) return
+    setChangingRestriction(true)
+    try {
+      const proof = await requestVerification({
+        scope: 'admin.user.restriction',
+        context: { user_id: user.id, ...restriction },
+        title: restrictionTitle,
+      })
+      if (!proof) return
+      switch (restriction.action) {
+        case 'require_identity':
+          requireServerSuccess(
+            await requirePersonalIdentity(
+              user.id,
+              restriction.reference,
+              proof.proof_token
+            )
+          )
+          break
+        case 'cancel_identity':
+          requireServerSuccess(
+            await cancelPersonalIdentityRequirement(
+              user.id,
+              Number(restriction.reference),
+              proof.proof_token
+            )
+          )
+          break
+        default:
+          requireServerSuccess(
+            await changeAccountBan(
+              user.id,
+              restriction.action === 'ban'
+                ? { reason: reason.trim() }
+                : { ban_id: Number(restriction.reference) },
+              proof.proof_token
+            )
+          )
+      }
+      toast.success(t('Account restrictions updated'))
+      setRestriction(null)
+      triggerRefresh()
+    } catch (error) {
+      handleServerError(error, t('Failed to update account restrictions'))
+    } finally {
+      setChangingRestriction(false)
+    }
+  }
 
   const handleEdit = () => {
     setCurrentRow(user)
@@ -214,6 +292,52 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         ariaLabel={t('Open menu')}
         contentClassName='w-48'
       >
+        {actorRole > user.role && (
+          <DropdownMenuItem
+            onSelect={() => {
+              setReason('')
+              setRestriction({
+                action: banId ? 'unban' : 'ban',
+                reference: banId ? String(banId) : '',
+              })
+            }}
+          >
+            {banId
+              ? t('Unban account')
+              : t(
+                  isDisabled ? 'Convert disabled account to ban' : 'Ban account'
+                )}
+          </DropdownMenuItem>
+        )}
+        {!isAdmin &&
+          user.identity_verification?.verification_type !== 'enterprise' && (
+            <DropdownMenuItem
+              onSelect={() =>
+                setRestriction({
+                  action: 'require_identity',
+                  reference: crypto.randomUUID(),
+                })
+              }
+            >
+              {t('Require personal real-name verification')}
+            </DropdownMenuItem>
+          )}
+        {!isAdmin &&
+          actorRole >= USER_ROLE.ADMIN &&
+          identityRequestId > 0 &&
+          !user.identity_verified &&
+          !user.identity_verification?.verified && (
+            <DropdownMenuItem
+              onSelect={() =>
+                setRestriction({
+                  action: 'cancel_identity',
+                  reference: String(identityRequestId),
+                })
+              }
+            >
+              {t('Cancel real-name verification requirement')}
+            </DropdownMenuItem>
+          )}
         {isDisabled ? (
           <DropdownMenuItem onClick={() => handleManage('enable')}>
             {t('Enable')}
@@ -316,6 +440,35 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
           </DropdownMenuShortcut>
         </DropdownMenuItem>
       </DataTableRowActionMenu>
+
+      <ConfirmDialog
+        open={!!restriction && !verificationActive}
+        onOpenChange={(open) => {
+          if (!open) setRestriction(null)
+        }}
+        title={restrictionTitle}
+        desc={
+          restriction?.action === 'ban'
+            ? t('Enter a reason the user can see.')
+            : t('Change account access for {{username}}?', {
+                username: user.username,
+              })
+        }
+        confirmText={restrictionTitle}
+        destructive={restriction?.action === 'ban'}
+        disabled={restriction?.action === 'ban' && !reason.trim()}
+        isLoading={changingRestriction}
+        handleConfirm={() => void handleRestriction()}
+      >
+        {restriction?.action === 'ban' && (
+          <Textarea
+            aria-label={t('Ban reason')}
+            maxLength={1000}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+          />
+        )}
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={resetPasskeyOpen && !verificationActive}

@@ -28,6 +28,7 @@ import type {
   ResetPlanSubscriptionsRequest,
   SubscriptionResetResult,
   SelfSubscriptionData,
+  SubscriptionTokenPreview,
 } from './types'
 
 // ============================================================================
@@ -188,11 +189,37 @@ export async function getPublicPlans(): Promise<ApiResponse<PlanRecord[]>> {
 }
 
 export async function updateBillingPreference(
-  preference: string
-): Promise<ApiResponse<{ billing_preference?: string }>> {
+  preference: string,
+  confirmedTokens?: SubscriptionTokenPreview[]
+): Promise<
+  ApiResponse<{
+    billing_preference?: string
+    confirmation_required?: boolean
+    tokens?: SubscriptionTokenPreview[]
+  }>
+> {
   const res = await api.put('/api/subscription/self/preference', {
     billing_preference: preference,
+    ...(confirmedTokens === undefined
+      ? {}
+      : { confirmed_tokens: confirmedTokens }),
   })
+  return res.data
+}
+
+export async function manageSubscriptionKey(
+  subscriptionId: number,
+  proofToken: string,
+  reset: boolean
+): Promise<ApiResponse<{ key: string } | null>> {
+  const endpoint = `/api/subscription/self/${subscriptionId}/key`
+  const res = await api.post(
+    reset ? `${endpoint}/reset` : endpoint,
+    undefined,
+    {
+      headers: { 'X-Security-Proof': proofToken },
+    }
+  )
   return res.data
 }
 

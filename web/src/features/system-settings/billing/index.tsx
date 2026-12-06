@@ -25,7 +25,10 @@ import {
 } from './section-registry.tsx'
 
 const defaultBillingSettings: BillingSettings = {
+  'subscription.marketing_display':
+    '{"enabled":true,"modules":["savings","highlights"]}',
   QuotaForNewUser: 0,
+  IndependentSubscriptionBillingEnabled: false,
   QuotaForInviter: 0,
   QuotaForInvitee: 0,
   TopUpLink: '',

@@ -64,6 +64,10 @@ async function renderRegistration(overrides: Record<string, unknown> = {}) {
   return view
 }
 
+async function acceptLegalConsent(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('checkbox'))
+}
+
 beforeEach(() => {
   localStorage.clear()
   vi.stubGlobal('crypto', webcrypto)
@@ -129,6 +133,7 @@ test('a server challenge displays Turnstile when the global check is off and exp
         : { success: true, data: status },
   }))
   await renderRegistration()
+  await acceptLegalConsent(user)
   await user.type(
     screen.getByRole('textbox', { name: 'Email (required for verification)' }),
     'guest@example.com'
@@ -149,7 +154,8 @@ test('a server challenge displays Turnstile when the global check is off and exp
   )
 })
 
-test('registration posts the same browser digest and carries honeypot content to the server', async () => {  const user = userEvent.setup()
+test('registration posts the same browser digest and carries honeypot content to the server', async () => {
+  const user = userEvent.setup()
   vi.spyOn(api, 'post').mockResolvedValue({
     data: {
       success: false,
@@ -157,6 +163,7 @@ test('registration posts the same browser digest and carries honeypot content to
     },
   })
   const view = await renderRegistration()
+  await acceptLegalConsent(user)
   await user.type(screen.getByRole('textbox', { name: 'Username' }), 'guest')
   const passwords = view.container.querySelectorAll<HTMLInputElement>(
     'input[type="password"]'
@@ -196,13 +203,10 @@ test('registration requires the identity fields when the site enables real-name 
     email_verification: false,
     identity_verification_register_required: true,
   })
-  expect(
-    screen.getByRole('textbox', { name: 'Real name' })
-  ).toBeInTheDocument()
-  expect(
-    screen.getByRole('textbox', { name: 'ID number' })
-  ).toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: 'Real name' })).toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: 'ID number' })).toBeInTheDocument()
 
+  await acceptLegalConsent(user)
   await user.type(screen.getByRole('textbox', { name: 'Username' }), 'guest')
   const passwords = view.container.querySelectorAll<HTMLInputElement>(
     'input[type="password"]'
@@ -212,9 +216,9 @@ test('registration requires the identity fields when the site enables real-name 
   await user.click(screen.getByRole('button', { name: 'Create account' }))
 
   expect(await screen.findByText('Enter your real name')).toBeInTheDocument()
-  expect(
-    post.mock.calls.some(([url]) => url === '/api/user/register')
-  ).toBe(false)
+  expect(post.mock.calls.some(([url]) => url === '/api/user/register')).toBe(
+    false
+  )
 })
 
 test('registration posts the normalized identity fields', async () => {
@@ -226,6 +230,7 @@ test('registration posts the normalized identity fields', async () => {
     email_verification: false,
     identity_verification_register_required: true,
   })
+  await acceptLegalConsent(user)
   await user.type(screen.getByRole('textbox', { name: 'Username' }), 'guest')
   const passwords = view.container.querySelectorAll<HTMLInputElement>(
     'input[type="password"]'

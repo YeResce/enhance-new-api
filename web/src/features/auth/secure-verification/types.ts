@@ -26,6 +26,8 @@ export type VerificationMethod =
   | 'session'
 export type SecurityProofScope =
   | 'channel.key.read'
+  | 'subscription_key.read'
+  | 'subscription_key.reset'
   | 'passkey.register'
   | 'passkey.delete'
   | '2fa.setup'
@@ -46,6 +48,7 @@ export type SecurityProofScope =
   | 'admin.user.passkey.reset'
   | 'admin.user.2fa.disable'
   | 'admin.user.binding.clear'
+  | 'admin.user.restriction'
 
 /** ManageUser actions that change a user's status or role and need step-up. */
 export type AdminUserManageAction = 'disable' | 'enable' | 'promote' | 'demote'
@@ -53,11 +56,30 @@ export type AdminUserManageAction = 'disable' | 'enable' | 'promote' | 'demote'
 export type VerificationOperation =
   | { scope: 'channel.key.read'; context: { channel_id: number } }
   | {
+      scope: 'subscription_key.read' | 'subscription_key.reset'
+      context: { subscription_id: number }
+    }
+  | {
       scope: 'account.binding.bind'
       context: { provider: string; email?: string; code?: string }
     }
   | { scope: 'account.binding.unbind'; context: { provider_id: number } }
   | { scope: 'admin.user.create'; context: { role: number } }
+  | {
+      scope: 'admin.user.restriction'
+      context: {
+        user_id: number
+        action:
+          | 'ban'
+          | 'unban'
+          | 'require_identity'
+          | 'cancel_identity'
+          | 'reset_identity'
+          | 'approve_appeal'
+          | 'reject_appeal'
+        reference: string
+      }
+    }
   | {
       scope:
         | 'admin.user.update'
@@ -92,6 +114,8 @@ export type VerificationOperation =
       scope: Exclude<
         SecurityProofScope,
         | 'channel.key.read'
+        | 'subscription_key.read'
+        | 'subscription_key.reset'
         | 'account.binding.bind'
         | 'account.binding.unbind'
         | 'access_token.generate'

@@ -287,7 +287,20 @@ export function UsersMutateDrawer({
     if (!loadedUser || resettingIdentity) return
     setResettingIdentity(true)
     try {
-      const result = await resetUserIdentityVerification(loadedUser.id)
+      const proof = await requestVerification({
+        scope: 'admin.user.restriction',
+        context: {
+          user_id: loadedUser.id,
+          action: 'reset_identity',
+          reference: '',
+        },
+        title: t('Reset real-name verification'),
+      })
+      if (!proof) return
+      const result = await resetUserIdentityVerification(
+        loadedUser.id,
+        proof.proof_token
+      )
       if (!result.success) {
         handleServerError(result, t('Failed to reset real-name verification'))
         return

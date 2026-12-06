@@ -30,6 +30,7 @@ const defaultSiteSettings: SiteSettings = {
   Logo: '',
   Footer: '',
   About: '',
+  DocsContent: '',
   HomePageContent: '',
   ServerAddress: '',
   TaskPublicAddress: '',

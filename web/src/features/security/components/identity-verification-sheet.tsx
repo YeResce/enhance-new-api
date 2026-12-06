@@ -297,14 +297,21 @@ function EnterpriseIdentityForm(props: {
   )
 }
 
-export function IdentityVerificationSheet() {
+export function IdentityVerificationSheet({
+  onVerified,
+  required = false,
+}: {
+  onVerified?: (result: IdentityVerificationResult) => void
+  required?: boolean
+} = {}) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const sheetOpen = useIdentityVerificationGate((state) => state.sheetOpen)
   const setSheetOpen = useIdentityVerificationGate(
     (state) => state.setSheetOpen
   )
-  const { status, loading, submit, submitting } = useIdentityVerification()
+  const { status, loading, submit, submitting } =
+    useIdentityVerification(required)
   const [step, setStep] = useState<Step>('type')
   const [verificationType, setVerificationType] =
     useState<IdentityVerificationType>('personal')
@@ -342,6 +349,7 @@ export function IdentityVerificationSheet() {
       const outcome = await submit(input)
       setResult(outcome)
       setStep('success')
+      onVerified?.(outcome)
     } catch (error) {
       setFailureMessage(
         getServerErrorMessage(error, t('Real-name verification failed'))

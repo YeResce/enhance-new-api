@@ -23,6 +23,7 @@ import { PricingSection } from '../general/pricing-section'
 import { QuotaSettingsSection } from '../general/quota-settings-section'
 import { PaymentSettingsSection } from '../integrations/payment-settings-section'
 import { RatioSettingsCard } from '../models/ratio-settings-card'
+import { SubscriptionMarketingSettingsSection } from './subscription-marketing-section'
 import type { BillingSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
 
@@ -55,12 +56,23 @@ const getGroupDefaults = (settings: BillingSettings) => ({
 
 const BILLING_SECTIONS = [
   {
+    id: 'subscription-display',
+    titleKey: 'Subscription marketing display',
+    build: (settings: BillingSettings) => (
+      <SubscriptionMarketingSettingsSection
+        value={settings['subscription.marketing_display']}
+      />
+    ),
+  },
+  {
     id: 'quota',
     titleKey: 'Quota Settings',
     build: (settings: BillingSettings) => (
       <QuotaSettingsSection
         defaultValues={{
           QuotaForNewUser: settings.QuotaForNewUser,
+          IndependentSubscriptionBillingEnabled:
+            settings.IndependentSubscriptionBillingEnabled,
           QuotaForInviter: settings.QuotaForInviter,
           QuotaForInvitee: settings.QuotaForInvitee,
           TopUpLink: settings.TopUpLink,

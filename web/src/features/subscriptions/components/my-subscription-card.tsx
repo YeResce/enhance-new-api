@@ -16,23 +16,36 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { StatusBadge } from '@/components/status-badge'
+import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import {
+  SecureVerificationDialog,
+  useSecureVerification,
+} from '@/features/auth/secure-verification'
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { formatQuota, formatTimestampToDate } from '@/lib/format'
+import { handleServerError } from '@/lib/handle-server-error'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
+import { manageSubscriptionKey } from '../api'
 import type { UserSubscription } from '../types'
 
 export function MySubscriptionCard(props: {
   subscription: UserSubscription
   planTitle?: string
   active: boolean
+  independentBilling?: boolean
 }) {
   const { t } = useTranslation()
   const { id, status, end_time, next_reset_time } = props.subscription
@@ -163,6 +176,78 @@ export function MySubscriptionCard(props: {
           </div>
         )}
       </dl>
+      {isActive && props.independentBilling && (
+        <SubscriptionKeyActions subscriptionId={id} />
+      )}
     </article>
+  )
+}
+
+function SubscriptionKeyActions(props: { subscriptionId: number }) {
+  const { t } = useTranslation()
+  const verification = useSecureVerification()
+  const { copyToClipboard } = useCopyToClipboard()
+  const [confirmReset, setConfirmReset] = useState(false)
+  const [pending, setPending] = useState(false)
+
+  const manageKey = async (reset: boolean) => {
+    setConfirmReset(false)
+    setPending(true)
+    try {
+      const proof = await verification.requestVerification({
+        scope: reset ? 'subscription_key.reset' : 'subscription_key.read',
+        context: { subscription_id: props.subscriptionId },
+      })
+      if (!proof) return
+      const result = requireServerSuccess(
+        await manageSubscriptionKey(
+          props.subscriptionId,
+          proof.proof_token,
+          reset
+        )
+      )
+      if (reset) {
+        toast.success(t('Subscription API key reset'))
+      } else if (result.data?.key) {
+        await copyToClipboard(result.data.key)
+      }
+    } catch (error) {
+      handleServerError(error)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <div className='flex flex-wrap gap-2'>
+      <Button
+        variant='outline'
+        size='sm'
+        disabled={pending}
+        onClick={() => void manageKey(false)}
+      >
+        {t('Copy subscription API key')}
+      </Button>
+      <Button
+        variant='outline'
+        size='sm'
+        disabled={pending}
+        onClick={() => setConfirmReset(true)}
+      >
+        {t('Reset subscription API key')}
+      </Button>
+      <ConfirmDialog
+        open={confirmReset}
+        onOpenChange={setConfirmReset}
+        title={t('Reset subscription API key')}
+        desc={t(
+          'The current API key will stop working immediately after reset.'
+        )}
+        confirmText={t('Reset')}
+        handleConfirm={() => void manageKey(true)}
+        destructive
+      />
+      <SecureVerificationDialog {...verification.dialogProps} />
+    </div>
   )
 }

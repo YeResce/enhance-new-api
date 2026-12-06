@@ -117,8 +117,15 @@ export interface SubscriptionResetResult {
 
 export interface SelfSubscriptionData {
   billing_preference: string
+  independent_billing_enabled?: boolean
   subscriptions: UserSubscriptionRecord[]
   all_subscriptions: UserSubscriptionRecord[]
+}
+
+export interface SubscriptionTokenPreview {
+  id: number
+  name: string
+  status: number
 }
 
 // ============================================================================

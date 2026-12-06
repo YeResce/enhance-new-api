@@ -30,6 +30,8 @@ export function defaultServiceDisplayConfig(
     mode: 'preset',
     style: 'standard',
     theme: 'default',
+    popular: false,
+    usage_reference_price: 0,
     description: '',
     badge: '',
     highlights: [],
@@ -71,6 +73,13 @@ export function parseServiceDisplayConfig(
   return {
     ...fallback,
     ...config,
+    popular: config.popular === true,
+    usage_reference_price:
+      typeof config.usage_reference_price === 'number' &&
+      Number.isFinite(config.usage_reference_price) &&
+      config.usage_reference_price > 0
+        ? config.usage_reference_price
+        : 0,
     description:
       typeof config.description === 'string' ? config.description : '',
     badge: typeof config.badge === 'string' ? config.badge : '',

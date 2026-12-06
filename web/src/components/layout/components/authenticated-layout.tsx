@@ -23,6 +23,7 @@ import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { LayoutProvider } from '@/context/layout-provider'
 import { SearchProvider } from '@/context/search-provider'
 import { NotificationPopup } from '@/features/notifications/components/notification-popup'
+import { AccountRestrictionBoundary } from '@/features/security/components/account-restriction-boundary'
 import { IdentityVerificationGate } from '@/features/security/components/identity-verification-gate'
 import { getCookie } from '@/lib/cookies'
 import { cn } from '@/lib/utils'
@@ -42,28 +43,30 @@ export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
   if (!signedIn) return null
 
   return (
-    <LayoutProvider>
-      <SearchProvider>
-        <SidebarProvider defaultOpen={defaultOpen} className='flex-col'>
-          <SkipToMain />
-          <AppHeader />
-          <div className='flex min-h-0 w-full flex-1'>
-            <AppSidebar />
-            <SidebarInset
-              className={cn(
-                '@container/content',
-                'h-[calc(100svh-var(--app-header-height,0px))]',
-                'min-h-0 overflow-hidden'
-              )}
-            >
-              {props.children ?? <AnimatedOutlet />}
-            </SidebarInset>
-          </div>
-        </SidebarProvider>
-        <CommandMenu />
-        <IdentityVerificationGate />
-        <NotificationPopup />
-      </SearchProvider>
-    </LayoutProvider>
+    <AccountRestrictionBoundary>
+      <LayoutProvider>
+        <SearchProvider>
+          <SidebarProvider defaultOpen={defaultOpen} className='flex-col'>
+            <SkipToMain />
+            <AppHeader />
+            <div className='flex min-h-0 w-full flex-1'>
+              <AppSidebar />
+              <SidebarInset
+                className={cn(
+                  '@container/content',
+                  'h-[calc(100svh-var(--app-header-height,0px))]',
+                  'min-h-0 overflow-hidden'
+                )}
+              >
+                {props.children ?? <AnimatedOutlet />}
+              </SidebarInset>
+            </div>
+          </SidebarProvider>
+          <CommandMenu />
+          <IdentityVerificationGate />
+          <NotificationPopup />
+        </SearchProvider>
+      </LayoutProvider>
+    </AccountRestrictionBoundary>
   )
 }

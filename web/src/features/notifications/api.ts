@@ -24,6 +24,7 @@ export type PublicNotification = {
   title: Record<string, string>
   content: Record<string, string>
   publishDate: string
+  kind?: 'identity_requirement'
 }
 
 type NotificationsResponse = {

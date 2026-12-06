@@ -95,6 +95,8 @@ const personalPlan = {
   quota_reset_custom_seconds: 0,
   display_config: {
     ...defaultServiceDisplayConfig('personal'),
+    popular: true,
+    usage_reference_price: 15,
     mode: 'preset_custom' as const,
     style: 'compact' as const,
     badge: 'Personal pick',
@@ -114,7 +116,11 @@ const teamPlan = {
   min_seats: 1,
   max_seats: 10,
   shared_pool_enabled: false,
-  display_config: defaultServiceDisplayConfig('team'),
+  display_config: {
+    ...defaultServiceDisplayConfig('team'),
+    popular: true,
+    usage_reference_price: 18,
+  },
 }
 
 const subscriptionRecord = {
@@ -155,6 +161,10 @@ describe('subscription service catalog', () => {
       data: {
         personal_subscriptions: [personalPlan],
         team_services: [teamPlan],
+        marketing_display: {
+          enabled: true,
+          modules: ['savings', 'highlights'],
+        },
       },
     })
     vi.mocked(getPublicPlans).mockResolvedValue({
@@ -209,6 +219,81 @@ describe('subscription service catalog', () => {
     expect(screen.getByRole('heading', { name: 'Team Services' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Personal Pro' })).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Starter Team' })).toBeVisible()
+  })
+
+  it('shows the calculated savings and popular labels', async () => {
+    renderCatalog()
+
+    expect(await screen.findByText(/Save .*40%/)).toBeVisible()
+    expect(screen.getAllByText('Most Popular')).toHaveLength(2)
+    expect(screen.getAllByText(/Save /)).toHaveLength(2)
+    expect(screen.getByText('Priority access')).toBeVisible()
+  })
+
+  it('keeps popular labels and hides marketing when every module is off', async () => {
+    vi.mocked(getServiceCatalog).mockResolvedValueOnce({
+      success: true,
+      data: {
+        personal_subscriptions: [personalPlan],
+        team_services: [],
+        marketing_display: { enabled: true, modules: [] },
+      },
+    })
+
+    renderCatalog()
+    expect(await screen.findByText('Most Popular')).toBeVisible()
+    expect(screen.queryByText(/Save .*40%/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Priority access')).not.toBeInTheDocument()
+  })
+
+  it('hides savings without a better reference price or for unlimited plans', async () => {
+    const plansWithoutSavings = [
+      {
+        ...personalPlan,
+        id: 9,
+        title: 'Unlimited Plan',
+        total_amount: 0,
+      },
+      {
+        ...personalPlan,
+        id: 10,
+        title: 'Lower Reference Plan',
+        display_config: {
+          ...personalPlan.display_config,
+          usage_reference_price: 8,
+        },
+      },
+      {
+        ...personalPlan,
+        id: 11,
+        title: 'No Reference Plan',
+        display_config: {
+          ...personalPlan.display_config,
+          usage_reference_price: 0,
+        },
+      },
+    ]
+    vi.mocked(getServiceCatalog).mockResolvedValueOnce({
+      success: true,
+      data: {
+        personal_subscriptions: plansWithoutSavings,
+        team_services: [],
+        marketing_display: { enabled: true, modules: ['savings'] },
+      },
+    })
+
+    renderCatalog()
+
+    expect(
+      await screen.findByRole('heading', { name: 'Unlimited Plan' })
+    ).toBeVisible()
+    expect(
+      screen.getByRole('heading', { name: 'Lower Reference Plan' })
+    ).toBeVisible()
+    expect(
+      screen.getByRole('heading', { name: 'No Reference Plan' })
+    ).toBeVisible()
+    expect(screen.queryByText(/Save /)).not.toBeInTheDocument()
   })
 
   it('renders custom display content and keeps legacy plans on the standard card', async () => {

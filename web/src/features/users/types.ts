@@ -34,6 +34,8 @@ export type UserRole = z.infer<typeof userRoleSchema>
 
 export const userSchema = z.object({
   id: z.number(),
+  active_ban_id: z.number().optional(),
+  require_identity_id: z.number().optional(),
   username: z.string(),
   display_name: z.string(),
   password: z.string().optional(),
@@ -54,7 +56,9 @@ export const userSchema = z.object({
   linux_do_id: z.string().optional(),
   status: userStatusSchema,
   role: userRoleSchema,
-  identity_verified: z.boolean().optional(),
+  identity_verified: z
+    .union([z.boolean(), z.literal(0), z.literal(1)])
+    .optional(),
   identity_verification: z
     .object({
       verified: z.boolean(),

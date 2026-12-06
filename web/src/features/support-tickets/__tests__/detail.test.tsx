@@ -19,8 +19,9 @@ For commercial licensing, please contact support@quantumnous.com
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -147,6 +148,8 @@ beforeEach(() => {
   useAuthStore.getState().auth.setUser({ id: 7, username: 'customer', role: 1 })
 })
 
+afterEach(() => vi.restoreAllMocks())
+
 describe('admin ticket detail permissions', () => {
   it('shows a read-only assignee and no management or reply controls to readers', async () => {
     setAdminUser(false)
@@ -174,6 +177,86 @@ describe('admin ticket detail permissions', () => {
 })
 
 describe('admin ticket detail management', () => {
+  it('binds an appeal decision and the user-visible note to step-up for this ticket', async () => {
+    const user = userEvent.setup()
+    setAdminUser(true)
+    vi.mocked(getAdminSupportTicket).mockResolvedValue({
+      success: true,
+      data: {
+        ...ticketDetail('open'),
+        appeal: { id: 46, reason: 'Account misuse', active: true },
+      },
+    })
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          scope: 'admin.user.restriction',
+          methods: [{ method: '2fa', available: true }],
+          oauth_providers: [],
+          password_encryption_enabled: false,
+        },
+      },
+    })
+    const post = vi.spyOn(api, 'post').mockImplementation(async (path) => {
+      if (path === '/api/verify') {
+        return {
+          data: {
+            success: true,
+            data: {
+              proof_token: 'appeal-proof',
+              method: '2fa',
+              scope: 'admin.user.restriction',
+              expires_at: Math.floor(Date.now() / 1000) + 60,
+            },
+          },
+        }
+      }
+      expect(path).toBe('/api/admin/tickets/12/appeal-decision')
+      return { data: { success: true } }
+    })
+
+    renderDetail(true)
+    await user.click(
+      await screen.findByRole('button', { name: 'Reject appeal' })
+    )
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Reject appeal',
+    })
+    const confirm = within(dialog).getByRole('button', { name: 'Continue' })
+    expect(confirm).toBeDisabled()
+    await user.type(
+      within(dialog).getByLabelText('Decision note'),
+      '  Ban upheld.  '
+    )
+    await user.click(confirm)
+    expect(post).not.toHaveBeenCalled()
+    await user.type(
+      await screen.findByLabelText('Authenticator code or backup code'),
+      '123456'
+    )
+    await user.click(screen.getByRole('button', { name: 'Verify' }))
+
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        '/api/admin/tickets/12/appeal-decision',
+        { decision: 'rejected', note: 'Ban upheld.' },
+        expect.objectContaining({
+          headers: { 'X-Security-Proof': 'appeal-proof' },
+          singleUseAuthorization: true,
+        })
+      )
+    )
+    expect(post).toHaveBeenCalledWith(
+      '/api/verify',
+      expect.objectContaining({
+        scope: 'admin.user.restriction',
+        context: { user_id: 7, action: 'reject_appeal', reference: '12' },
+      }),
+      expect.anything()
+    )
+  })
+
   it('changes priority through the keyboard-accessible priority control', async () => {
     const user = userEvent.setup()
     setAdminUser(true)

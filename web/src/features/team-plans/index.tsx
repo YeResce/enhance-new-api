@@ -180,13 +180,19 @@ export function TeamPlans() {
   const teamCount = catalog.team_services.length
   const userQuota = Number(authUser?.quota || 0)
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const marketingDisplay = catalog.marketing_display ?? {
+    enabled: true,
+    modules: ['savings', 'highlights'] as const,
+  }
 
   return (
     <PublicLayout showMainContainer={false}>
-      <PageTransition className='mx-auto w-full max-w-[1280px] px-3 pt-16 pb-8 sm:px-6 sm:pt-20 sm:pb-10 xl:px-8'>
-        <header className='mb-7 space-y-2'>
-          <h1 className='text-2xl font-bold'>{t('Subscription Services')}</h1>
-          <p className='text-muted-foreground max-w-3xl text-sm'>
+      <PageTransition className='mx-auto w-full max-w-[1440px] px-3 pt-16 pb-8 sm:px-6 sm:pt-24 sm:pb-16 xl:px-8'>
+        <header className='mx-auto mb-16 max-w-3xl space-y-4 text-center'>
+          <h1 className='text-4xl font-semibold tracking-tight sm:text-6xl'>
+            {t('Subscription Services')}
+          </h1>
+          <p className='text-muted-foreground mx-auto max-w-2xl text-base leading-relaxed sm:text-lg'>
             {t('Browse personal subscriptions and team services')}
           </p>
         </header>
@@ -203,11 +209,14 @@ export function TeamPlans() {
         )}
 
         {!loading && !error && personalCount > 0 && (
-          <section className='mb-9 space-y-3' aria-labelledby='personal-plans'>
-            <h2 id='personal-plans' className='text-lg font-semibold'>
+          <section className='mb-16 space-y-6' aria-labelledby='personal-plans'>
+            <h2
+              id='personal-plans'
+              className='text-2xl font-semibold tracking-tight'
+            >
               {t('Personal Subscriptions')}
             </h2>
-            <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3'>
+            <div className='grid grid-cols-[repeat(auto-fit,minmax(min(100%,280px),320px))] items-stretch justify-center gap-5'>
               {catalog.personal_subscriptions.map((plan) => {
                 const fields = personalFields(plan, t)
                 const duration =
@@ -221,6 +230,9 @@ export function TeamPlans() {
                       locale,
                     })}
                     terms={duration}
+                    priceAmount={plan.price_amount}
+                    unlimited={plan.total_amount <= 0}
+                    marketingDisplay={marketingDisplay}
                     config={plan.display_config}
                     fields={fields}
                     purchaseLabel={
@@ -236,11 +248,14 @@ export function TeamPlans() {
         )}
 
         {!loading && !error && teamCount > 0 && (
-          <section className='space-y-3' aria-labelledby='team-services'>
-            <h2 id='team-services' className='text-lg font-semibold'>
+          <section className='space-y-6' aria-labelledby='team-services'>
+            <h2
+              id='team-services'
+              className='text-2xl font-semibold tracking-tight'
+            >
               {t('Team Services')}
             </h2>
-            <div className='grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3'>
+            <div className='grid grid-cols-[repeat(auto-fit,minmax(min(100%,280px),320px))] items-stretch justify-center gap-5'>
               {catalog.team_services.map((plan) => (
                 <ServiceDisplayCard
                   key={`team-${plan.id}`}
@@ -250,6 +265,9 @@ export function TeamPlans() {
                     locale,
                   })}
                   terms={`${t('seat')} / ${t('month')}`}
+                  priceAmount={plan.price_per_seat}
+                  unlimited={plan.quota_per_seat <= 0}
+                  marketingDisplay={marketingDisplay}
                   config={plan.display_config}
                   fields={teamFields(plan, t)}
                   purchaseLabel={t('Subscribe Now')}

@@ -18,6 +18,8 @@ export interface ServiceDisplayConfig {
   mode: ServiceDisplayMode
   style: ServiceDisplayStyle
   theme: ServiceDisplayTheme
+  popular: boolean
+  usage_reference_price: number
   description: string
   badge: string
   highlights: string[]
@@ -62,6 +64,14 @@ export interface PublicTeamService {
 export interface ServiceCatalog {
   personal_subscriptions: PublicPersonalSubscription[]
   team_services: PublicTeamService[]
+  marketing_display?: SubscriptionMarketingDisplayConfig
+}
+
+export type SubscriptionMarketingModule = 'savings' | 'highlights'
+
+export interface SubscriptionMarketingDisplayConfig {
+  enabled: boolean
+  modules: SubscriptionMarketingModule[]
 }
 
 export interface ServiceDisplaySample {
@@ -70,4 +80,6 @@ export interface ServiceDisplaySample {
   price: string
   terms: string
   fields: ServiceDisplayField[]
+  priceAmount?: number
+  unlimited?: boolean
 }

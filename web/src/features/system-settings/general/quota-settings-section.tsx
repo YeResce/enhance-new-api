@@ -61,6 +61,7 @@ const invitationIntegerSchema = z.coerce
 
 const quotaSchema = z.object({
   QuotaForNewUser: z.coerce.number().min(0),
+  IndependentSubscriptionBillingEnabled: z.boolean().optional(),
   QuotaForInviter: invitationIntegerSchema,
   QuotaForInvitee: invitationIntegerSchema,
   TopUpLink: z.string(),
@@ -164,6 +165,34 @@ export function QuotaSettingsSection({
           />
           <FormDirtyIndicator isDirty={isDirty} />
           <SettingsFormGrid>
+            <SettingsFormGridItem span='full'>
+              <FormField
+                control={form.control}
+                name='IndependentSubscriptionBillingEnabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>
+                        {t('Enable independent subscription billing')}
+                      </FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Allow users to choose independent billing and use one API key per subscription.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value ?? false}
+                        onCheckedChange={field.onChange}
+                        disabled={isSubmitting}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </SettingsSwitchItem>
+                )}
+              />
+            </SettingsFormGridItem>
             <SettingsFormGridItem span='full'>
               <Alert>
                 <AlertDescription>

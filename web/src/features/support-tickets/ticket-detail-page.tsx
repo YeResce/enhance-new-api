@@ -26,6 +26,7 @@ import { ArcoCard, ArcoTag } from '@/components/arco'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Field, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import {
@@ -37,8 +38,14 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import {
+  SecureVerificationDialog,
+  useSecureVerification,
+} from '@/features/auth/secure-verification'
 import { hasPermission } from '@/lib/admin-permissions'
+import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   createServerError,
@@ -95,6 +102,11 @@ export function TicketDetailPage(props: TicketDetailPageProps) {
   const [updating, setUpdating] = useState(false)
   const [statusToConfirm, setStatusToConfirm] =
     useState<SupportTicketStatus | null>(null)
+  const [appealDecision, setAppealDecision] = useState<
+    'approved' | 'rejected' | null
+  >(null)
+  const [appealNote, setAppealNote] = useState('')
+  const verification = useSecureVerification()
   const ticketQuery = useQuery({
     queryKey,
     queryFn: async () => {
@@ -139,6 +151,49 @@ export function TicketDetailPage(props: TicketDetailPageProps) {
   })
   const detail = ticketQuery.data
   const ticket = detail?.ticket
+  const appeal = detail?.appeal
+
+  async function decideAppeal() {
+    if (!ticket || !appealDecision || !appealNote.trim()) return
+    setUpdating(true)
+    try {
+      const proof = await verification.requestVerification({
+        scope: 'admin.user.restriction',
+        context: {
+          user_id: ticket.user_id,
+          action:
+            appealDecision === 'approved' ? 'approve_appeal' : 'reject_appeal',
+          reference: String(ticket.id),
+        },
+        title: t(
+          appealDecision === 'approved' ? 'Approve appeal' : 'Reject appeal'
+        ),
+      })
+      if (!proof) return
+      requireServerSuccess(
+        (
+          await api.post(
+            `/api/admin/tickets/${ticket.id}/appeal-decision`,
+            {
+              decision: appealDecision,
+              note: appealNote.trim(),
+            },
+            {
+              headers: { 'X-Security-Proof': proof.proof_token },
+              singleUseAuthorization: true,
+            }
+          )
+        ).data
+      )
+      setAppealDecision(null)
+      await refreshTicket()
+      toast.success(t('Appeal reviewed'))
+    } catch (error) {
+      handleServerError(error, t('Failed to review appeal'))
+    } finally {
+      setUpdating(false)
+    }
+  }
 
   async function refreshTicket() {
     await Promise.all([
@@ -471,6 +526,46 @@ export function TicketDetailPage(props: TicketDetailPageProps) {
                     </div>
                   )}
                 </ArcoCard>
+                {appeal && (
+                  <Alert>
+                    <AlertTitle>
+                      {appeal.decision === 'approved' && t('Appeal approved')}
+                      {appeal.decision === 'rejected' && t('Appeal rejected')}
+                      {!appeal.decision && t('Account ban appeal')}
+                    </AlertTitle>
+                    <AlertDescription>
+                      <p className='break-words whitespace-pre-wrap'>
+                        {appeal.reason}
+                      </p>
+                      {appeal.decision_note && (
+                        <p className='break-words whitespace-pre-wrap'>
+                          {appeal.decision_note}
+                        </p>
+                      )}
+                      {canOperate && appeal.active && !appeal.decision && (
+                        <div className='mt-2 flex gap-2'>
+                          <Button
+                            onClick={() => {
+                              setAppealNote('')
+                              setAppealDecision('approved')
+                            }}
+                          >
+                            {t('Approve appeal')}
+                          </Button>
+                          <Button
+                            variant='outline'
+                            onClick={() => {
+                              setAppealNote('')
+                              setAppealDecision('rejected')
+                            }}
+                          >
+                            {t('Reject appeal')}
+                          </Button>
+                        </div>
+                      )}
+                    </AlertDescription>
+                  </Alert>
+                )}
                 <TicketConversation
                   messages={detail.messages}
                   customerId={ticket.user_id}
@@ -486,6 +581,29 @@ export function TicketDetailPage(props: TicketDetailPageProps) {
             )}
         </SectionPageLayout.Content>
       </SectionPageLayout>
+      <ConfirmDialog
+        open={appealDecision !== null && !verification.isActive}
+        onOpenChange={(open) => {
+          if (!open) setAppealDecision(null)
+        }}
+        title={t(
+          appealDecision === 'approved' ? 'Approve appeal' : 'Reject appeal'
+        )}
+        desc={t('Enter the decision note the user can see.')}
+        isLoading={updating}
+        disabled={!appealNote.trim()}
+        handleConfirm={() => void decideAppeal()}
+      >
+        <Textarea
+          aria-label={t('Decision note')}
+          value={appealNote}
+          maxLength={10000}
+          onChange={(event) => setAppealNote(event.target.value)}
+        />
+      </ConfirmDialog>
+      {props.admin && (
+        <SecureVerificationDialog {...verification.dialogProps} />
+      )}
       {!props.admin && (
         <ConfirmDialog
           open={statusToConfirm !== null}

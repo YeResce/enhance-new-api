@@ -212,6 +212,7 @@ export interface IdentityVerificationInput {
 
 export interface IdentityVerificationResult {
   verified: boolean
+  reauthentication_required?: boolean
   verification_type: IdentityVerificationType
   name_masked?: string
   id_number_masked?: string

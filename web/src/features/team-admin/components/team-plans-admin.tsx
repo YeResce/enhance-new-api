@@ -256,6 +256,8 @@ function TeamPlansAdminContent(
           { locale }
         ),
         terms: `${editing.duration_months || 1} ${t('months')} · ${t('seat')}`,
+        priceAmount: Number(editing.price_per_seat || 0),
+        unlimited: Number(editing.quota_per_seat || 0) <= 0,
         fields: [
           {
             key: 'quota_per_seat',

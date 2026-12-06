@@ -21,11 +21,17 @@ import { useTranslation } from 'react-i18next'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { useIdentityVerificationGate } from '@/stores/identity-verification-store'
 
+import type { IdentityVerificationResult } from '../api'
 import { IdentityVerificationSheet } from './identity-verification-sheet'
 
 // IdentityVerificationGate mounts the global "verification required" prompt
 // and the verification drawer for every authenticated page.
-export function IdentityVerificationGate() {
+export function IdentityVerificationGate(
+  props: {
+    required?: boolean
+    onVerified?: (result: IdentityVerificationResult) => void
+  } = {}
+) {
   const { t } = useTranslation()
   const promptOpen = useIdentityVerificationGate((state) => state.promptOpen)
   const closePrompt = useIdentityVerificationGate((state) => state.closePrompt)
@@ -40,13 +46,18 @@ export function IdentityVerificationGate() {
         }}
         title={t('Real-name verification required')}
         desc={t(
-          'This action requires real-name verification. Do you want to verify now?'
+          props.required
+            ? 'Complete personal real-name verification to restore account access.'
+            : 'This action requires real-name verification. Do you want to verify now?'
         )}
         cancelBtnText={t('Cancel')}
         confirmText={t('Verify now')}
         handleConfirm={openSheet}
       />
-      <IdentityVerificationSheet />
+      <IdentityVerificationSheet
+        required={props.required}
+        onVerified={props.onVerified}
+      />
     </>
   )
 }

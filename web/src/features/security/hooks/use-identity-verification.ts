@@ -27,10 +27,12 @@ import {
 
 export const identityVerificationQueryKey = ['identity-verification'] as const
 
-export function useIdentityVerification() {
+export function useIdentityVerification(required = false) {
   const queryClient = useQueryClient()
   const query = useQuery({
-    queryKey: identityVerificationQueryKey,
+    queryKey: required
+      ? [...identityVerificationQueryKey, 'required']
+      : identityVerificationQueryKey,
     queryFn: getIdentityVerificationStatus,
     staleTime: 60 * 1000,
     meta: { errorToast: false },
@@ -45,6 +47,7 @@ export function useIdentityVerification() {
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: identityVerificationQueryKey,
+        refetchType: required ? 'none' : 'active',
       })
     },
   })

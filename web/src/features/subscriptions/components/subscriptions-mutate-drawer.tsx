@@ -184,6 +184,8 @@ export function SubscriptionsMutateDrawer({
       { locale }
     ),
     terms: `${previewDuration} · ${previewReset}`,
+    priceAmount: Number(form.watch('price_amount') || 0),
+    unlimited: previewQuota <= 0,
     fields: [
       {
         key: 'quota',

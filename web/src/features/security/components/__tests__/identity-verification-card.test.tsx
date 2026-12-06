@@ -22,10 +22,18 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
 import { useIdentityVerificationGate } from '@/stores/identity-verification-store'
 
+import { AccountRestrictionBoundary } from '../account-restriction-boundary'
 import { IdentityVerificationCard } from '../identity-verification-card'
 import { IdentityVerificationGate } from '../identity-verification-gate'
+
+const navigate = vi.hoisted(() => vi.fn())
+vi.mock('@tanstack/react-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-router')>()),
+  useNavigate: () => navigate,
+}))
 
 const validEnterpriseCreditCode = '91350100M000100Y43'
 const validLegalRepresentativeName = '张三'
@@ -64,6 +72,12 @@ function renderCard() {
 }
 
 beforeEach(() => {
+  navigate.mockClear()
+  useAuthStore.getState().auth.setUser({
+    id: 7,
+    username: 'user-7',
+    role: 1,
+  })
   useIdentityVerificationGate.setState({
     promptOpen: false,
     sheetOpen: false,
@@ -71,8 +85,199 @@ beforeEach(() => {
   })
 })
 
+test('each restricted login prompts for personal verification and keeps the notice after dismissal', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/notifications') {
+      return {
+        data: {
+          success: true,
+          data: [
+            {
+              kind: 'identity_requirement',
+              title: { en: 'Real-name verification required' },
+              content: {
+                en: 'Complete personal real-name verification to restore account access.',
+              },
+            },
+          ],
+        },
+      }
+    }
+    const data =
+      url === '/api/user/self/account-restrictions'
+        ? [{ type: 'identity', request_id: 21 }]
+        : { ...unverifiedStatus, types: ['personal'] }
+    return { data: { success: true, data } }
+  })
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: { ...verifiedStatus, reauthentication_required: true },
+    },
+  })
+  const renderRestricted = () =>
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <AccountRestrictionBoundary>
+          Dashboard features
+        </AccountRestrictionBoundary>
+      </QueryClientProvider>
+    )
+  const firstLogin = renderRestricted()
+  const prompt = await screen.findByRole('alertdialog', {
+    name: 'Real-name verification required',
+  })
+  await user.click(within(prompt).getByRole('button', { name: 'Cancel' }))
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'Real-name verification required'
+  )
+  expect(screen.queryByText('Dashboard features')).not.toBeInTheDocument()
+  firstLogin.unmount()
+
+  renderRestricted()
+  const nextPrompt = await screen.findByRole('alertdialog', {
+    name: 'Real-name verification required',
+  })
+  await user.click(
+    within(nextPrompt).getByRole('button', { name: 'Verify now' })
+  )
+  await user.click(
+    await screen.findByRole('button', { name: /Personal verification/ })
+  )
+  await user.type(
+    screen.getByRole('textbox', { name: 'Real name' }),
+    'Test User'
+  )
+  await user.type(
+    screen.getByRole('textbox', { name: 'ID number' }),
+    validLegalRepresentativeIdNumber
+  )
+  await user.click(screen.getByRole('button', { name: 'Submit verification' }))
+  await waitFor(() =>
+    expect(navigate).toHaveBeenCalledWith({ to: '/sign-in', replace: true })
+  )
+})
+
 afterEach(() => {
+  useAuthStore.getState().auth.setUser(null)
   vi.restoreAllMocks()
+})
+
+test('a banned user sees email appeals with their username and ban ID', async () => {
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: [
+        {
+          type: 'ban',
+          request_id: 42,
+          reason: 'Policy violation',
+          ticket_id: 5,
+        },
+      ],
+    },
+  })
+  const post = vi.spyOn(api, 'post')
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AccountRestrictionBoundary>
+        Dashboard features
+      </AccountRestrictionBoundary>
+    </QueryClientProvider>
+  )
+  expect(
+    await screen.findByRole('heading', { level: 1, name: 'Account banned' })
+  ).toBeInTheDocument()
+  const reason = screen.getByRole('region', { name: 'Ban reason' })
+  expect(reason).toHaveTextContent('Policy violation')
+  expect(screen.getByText('Username')).toBeInTheDocument()
+  expect(screen.getByText('user-7')).toBeInTheDocument()
+  expect(screen.getByText('Ban ID')).toBeInTheDocument()
+  expect(screen.getByText('42')).toBeInTheDocument()
+  const appeal = screen.getByRole('region', { name: 'Account ban appeal' })
+  expect(screen.queryByText('Dashboard features')).not.toBeInTheDocument()
+  const emailList = within(appeal).getByRole('list')
+  expect(within(emailList).getAllByRole('listitem')).toHaveLength(2)
+  const userAppealEmail = within(emailList).getByRole('link', {
+    name: 'support@magicpixel.top',
+  })
+  expect(userAppealEmail).toHaveAttribute(
+    'href',
+    'mailto:support@magicpixel.top'
+  )
+  expect(userAppealEmail).toHaveClass('whitespace-nowrap')
+  const enterpriseAppealEmail = within(emailList).getByRole('link', {
+    name: 'enterprise-support@magicpixel.top',
+  })
+  expect(enterpriseAppealEmail).toHaveAttribute(
+    'href',
+    'mailto:enterprise-support@magicpixel.top'
+  )
+  expect(enterpriseAppealEmail).toHaveClass('whitespace-nowrap')
+  const legalLinks = screen.getByRole('navigation', {
+    name: 'User Agreement and Privacy Policy',
+  })
+  expect(
+    within(legalLinks).getByRole('link', { name: 'User Agreement' })
+  ).toHaveAttribute('href', '/user-agreement')
+  expect(
+    within(legalLinks).getByRole('link', { name: 'Privacy Policy' })
+  ).toHaveAttribute('href', '/privacy-policy')
+  expect(get).toHaveBeenCalledTimes(1)
+  expect(post).not.toHaveBeenCalled()
+})
+
+test('a ban and required verification remain visible together', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'get').mockImplementation(async (path) => {
+    const restrictionPath = '/api/user/self/account-restrictions'
+    if (path === restrictionPath) {
+      return {
+        data: {
+          success: true,
+          data: [
+            {
+              type: 'ban',
+              request_id: 42,
+              reason: 'Policy violation',
+            },
+            { type: 'identity', request_id: 21 },
+          ],
+        },
+      }
+    }
+    return { data: { success: true, data: [] } }
+  })
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AccountRestrictionBoundary>
+        Dashboard features
+      </AccountRestrictionBoundary>
+    </QueryClientProvider>
+  )
+  const prompt = await screen.findByRole('alertdialog', {
+    name: 'Real-name verification required',
+  })
+  await user.click(within(prompt).getByRole('button', { name: 'Cancel' }))
+
+  expect(
+    screen.getByRole('heading', { level: 1, name: 'Account banned' })
+  ).toBeInTheDocument()
+  const appeal = screen.getByRole('region', { name: 'Account ban appeal' })
+  expect(
+    within(appeal).getByRole('link', { name: 'support@magicpixel.top' })
+  ).toBeInTheDocument()
+  expect(
+    screen.getByText('Real-name verification required')
+  ).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Verify now' })).toBeInTheDocument()
 })
 
 test('an unverified user sees the restricted actions and can submit personal verification', async () => {
