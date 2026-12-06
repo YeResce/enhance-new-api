@@ -6,6 +6,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -97,6 +98,14 @@ func FilterUserTokenAutoGroups(userGroup string, groups []string) []string {
 // global Auto list; a present (even empty) value is an explicit token snapshot.
 func GetRequestAutoGroups(c *gin.Context, userGroup string) []string {
 	value, ok := common.GetContextKey(c, constant.ContextKeyTokenAutoGroups)
+	if plan, team := common.GetContextKeyType[*relaycommon.TeamPlanInfo](c, constant.ContextKeyTeamPlanInfo); team && plan != nil {
+		if !ok {
+			return model.FilterTeamAutoGroups(plan.GroupRatios, setting.GetAutoGroups())
+		}
+		groups, _ := value.([]string)
+		filtered := model.FilterTeamAutoGroups(plan.GroupRatios, groups)
+		return filtered[:min(len(filtered), setting.GetMaxTokenAutoGroups())]
+	}
 	if !ok {
 		return GetUserAutoGroup(userGroup)
 	}

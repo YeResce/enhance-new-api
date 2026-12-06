@@ -75,7 +75,7 @@ func (i *TeamInvitation) BeforeCreate(tx *gorm.DB) error {
 }
 
 func (i *TeamInvitation) IsExpired(now int64) bool {
-	return i.ExpiresAt > 0 && i.ExpiresAt < now
+	return i.ExpiresAt > 0 && i.ExpiresAt <= now
 }
 
 // GenerateTeamInvitationToken creates a 32-byte random token and returns the
@@ -121,8 +121,7 @@ func GetTeamInvitationById(teamId int, id int) (*TeamInvitation, error) {
 	return &invitation, nil
 }
 
-// GetTeamInvitationByTokenHash resolves a link invitation token; only pending
-// link invitations are resolvable.
+// GetTeamInvitationByTokenHash looks up an invitation independently of its status.
 func GetTeamInvitationByTokenHash(hash string) (*TeamInvitation, error) {
 	if hash == "" {
 		return nil, ErrTeamInvitationNotFound
@@ -152,12 +151,12 @@ func ListPendingJoinRequests(teamId int, startIdx int, num int) ([]*TeamInvitati
 	var invitations []*TeamInvitation
 	var total int64
 	query := DB.Model(&TeamInvitation{}).
-		Where("team_id = ? AND mode = ? AND status = ?", teamId, TeamInvitationModeLink, TeamInvitationStatusPending)
+		Where("team_id = ? AND mode = ? AND status = ? AND invitee_user_id > 0 AND expires_at > ?",
+			teamId, TeamInvitationModeLink, TeamInvitationStatusPending, common.GetTimestamp())
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	err := DB.Where("team_id = ? AND mode = ? AND status = ?", teamId, TeamInvitationModeLink, TeamInvitationStatusPending).
-		Order("id desc").Limit(num).Offset(startIdx).Find(&invitations).Error
+	err := query.Order("id desc").Limit(num).Offset(startIdx).Find(&invitations).Error
 	return invitations, total, err
 }
 
@@ -168,38 +167,57 @@ func ExpireTeamInvitations(limit int) (int, error) {
 		limit = 300
 	}
 	now := common.GetTimestamp()
-	res := DB.Model(&TeamInvitation{}).
-		Where("status = ? AND expires_at > 0 AND expires_at < ?", TeamInvitationStatusPending, now).
-		Limit(limit).
-		Updates(map[string]any{"status": TeamInvitationStatusExpired, "responded_at": now})
-	expired := int(res.RowsAffected)
-	if expired == 0 || res.Error != nil {
-		return expired, res.Error
-	}
-	var invitations []*TeamInvitation
-	if err := DB.Where("status = ? AND seat_id > 0", TeamInvitationStatusExpired).
+	var invitations []TeamInvitation
+	if err := DB.Where("status = ? AND expires_at > 0 AND expires_at <= ?", TeamInvitationStatusPending, now).
 		Order("id").Limit(limit).Find(&invitations).Error; err != nil {
-		return expired, err
+		return 0, err
 	}
-	for _, invitation := range invitations {
+	expired := 0
+	for i := range invitations {
+		invitation := &invitations[i]
+		var didExpire bool
 		err := DB.Transaction(func(tx *gorm.DB) error {
-			seat, seatErr := GetTeamSeatForUpdate(tx, invitation.TeamId, invitation.SeatId)
-			if seatErr != nil {
-				if errors.Is(seatErr, ErrTeamSeatNotFound) {
-					return nil
-				}
-				return seatErr
+			update := tx.Model(invitation).
+				Where("status = ? AND expires_at > 0 AND expires_at <= ?", TeamInvitationStatusPending, now).
+				Updates(map[string]any{"status": TeamInvitationStatusExpired, "responded_at": now})
+			if update.Error != nil || update.RowsAffected == 0 {
+				return update.Error
 			}
-			if seat.Status != TeamSeatStatusInvited || seat.InvitationId != invitation.Id {
-				return nil
-			}
-			seat.Status = TeamSeatStatusAvailable
-			seat.InvitationId = 0
-			return tx.Save(seat).Error
+			didExpire = true
+			return invitation.releaseReservedSeat(tx)
 		})
 		if err != nil {
 			return expired, err
 		}
+		if didExpire {
+			expired++
+		}
+	}
+
+	// Repair reservations left behind when older versions expired an
+	// invitation and released its seat in separate transactions.
+	closed := DB.Model(&TeamInvitation{}).Select("id").
+		Where("status IN ?", []string{TeamInvitationStatusExpired, TeamInvitationStatusRevoked, TeamInvitationStatusDeclined})
+	var seats []TeamSeat
+	if err := DB.Where("status = ? AND invitation_id IN (?)", TeamSeatStatusInvited, closed).
+		Order("id").Limit(limit).Find(&seats).Error; err != nil {
+		return expired, err
+	}
+	for _, seat := range seats {
+		invitation := TeamInvitation{Id: seat.InvitationId, TeamId: seat.TeamId, SeatId: seat.Id}
+		if err := invitation.releaseReservedSeat(DB); err != nil {
+			return expired, err
+		}
 	}
 	return expired, nil
+}
+
+func (invitation *TeamInvitation) releaseReservedSeat(tx *gorm.DB) error {
+	if invitation.SeatId <= 0 {
+		return nil
+	}
+	return tx.Model(&TeamSeat{}).
+		Where("id = ? AND team_id = ? AND status = ? AND invitation_id = ?",
+			invitation.SeatId, invitation.TeamId, TeamSeatStatusInvited, invitation.Id).
+		Updates(map[string]any{"status": TeamSeatStatusAvailable, "invitation_id": 0}).Error
 }

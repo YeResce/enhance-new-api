@@ -7,6 +7,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 const testTeamQuotaPerSeat = int64(25_000_000)
@@ -329,6 +330,55 @@ func TestExpireTeamInvitationsReleasesSeat(t *testing.T) {
 	assert.Equal(t, 0, expiredAgain)
 }
 
+func TestExpireTeamInvitationsProcessesBoundedBatchAndRepairsLegacySeat(t *testing.T) {
+	truncateTables(t)
+
+	team, _ := setupTeamWithSubscription(t, 1, "Alpha", false, 3)
+	owner, err := GetTeamMemberByUserId(1)
+	require.NoError(t, err)
+	invitations := make([]*TeamInvitation, 3)
+	for i, username := range []string{"first", "second", "legacy"} {
+		user := insertTestUser(t, 20+i, username)
+		invitations[i], err = CreateTeamDirectInvitation(team.Id, owner.UserId, username, TeamRoleMember, nil, nil)
+		require.NoError(t, err)
+		require.Equal(t, user.Id, invitations[i].InviteeUserId)
+		require.NoError(t, DB.Model(invitations[i]).Update("expires_at", common.GetTimestamp()-1).Error)
+	}
+
+	// Previous releases closed invitations separately from releasing their
+	// reserved seats.
+	require.NoError(t, DB.Model(invitations[2]).Updates(map[string]any{
+		"status": TeamInvitationStatusExpired, "responded_at": common.GetTimestamp(),
+	}).Error)
+
+	expired, err := ExpireTeamInvitations(1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, expired)
+	first, err := GetTeamInvitationById(team.Id, invitations[0].Id)
+	require.NoError(t, err)
+	assert.Equal(t, TeamInvitationStatusExpired, first.Status)
+	second, err := GetTeamInvitationById(team.Id, invitations[1].Id)
+	require.NoError(t, err)
+	assert.Equal(t, TeamInvitationStatusPending, second.Status)
+
+	for i, invitation := range invitations {
+		seat, seatErr := GetTeamSeatById(team.Id, invitation.SeatId)
+		require.NoError(t, seatErr)
+		expectedStatus := TeamSeatStatusAvailable
+		if i == 1 {
+			expectedStatus = TeamSeatStatusInvited
+		}
+		assert.Equal(t, expectedStatus, seat.Status)
+	}
+
+	expired, err = ExpireTeamInvitations(1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, expired)
+	secondSeat, err := GetTeamSeatById(team.Id, invitations[1].SeatId)
+	require.NoError(t, err)
+	assert.Equal(t, TeamSeatStatusAvailable, secondSeat.Status)
+}
+
 func TestExpireDueTeamSubscriptionsGrace(t *testing.T) {
 	truncateTables(t)
 
@@ -428,6 +478,114 @@ func TestDissolveTeam(t *testing.T) {
 	require.Error(t, err, "seats are released on dissolution")
 }
 
+func TestTeamInvitationPermissions(t *testing.T) {
+	truncateTables(t)
+	team, _ := setupTeamWithSubscription(t, 1, "Alpha", false, 3)
+	manager := insertTestUser(t, 10, "manager")
+	invitee := insertTestUser(t, 11, "invitee")
+	other := insertTestUser(t, 12, "other")
+	require.NoError(t, DB.Model(invitee).Update("email", "invitee@example.test").Error)
+	managerMember := &TeamMember{
+		TeamId: team.Id, UserId: manager.Id, Role: TeamRoleAdmin, Status: TeamMemberStatusActive,
+		Capabilities: `["manage_members","view_usage"]`,
+	}
+	require.NoError(t, DB.Create(managerMember).Error)
+
+	for _, tc := range []struct {
+		name         string
+		role         string
+		capabilities []string
+		models       []string
+	}{
+		{name: "admin role", role: TeamRoleAdmin},
+		{name: "other capability", capabilities: []string{TeamCapabilityManageKeys}},
+		{name: "model restrictions", models: []string{"gpt-4o"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := CreateTeamDirectInvitation(team.Id, manager.Id, invitee.Username, tc.role, tc.capabilities, tc.models)
+			require.Error(t, err)
+			_, _, err = CreateTeamLinkInvitation(team.Id, manager.Id, tc.role, tc.capabilities, tc.models)
+			require.Error(t, err)
+		})
+	}
+
+	invitation, err := CreateTeamDirectInvitation(team.Id, manager.Id, " INVITEE@EXAMPLE.TEST ", TeamRoleMember, []string{TeamCapabilityViewUsage}, nil, TeamInvitationModeEmail)
+	require.NoError(t, err)
+	assert.Equal(t, TeamInvitationModeEmail, invitation.Mode)
+	assert.Equal(t, invitee.Id, invitation.InviteeUserId)
+	require.ErrorIs(t, AcceptTeamInvitation(other.Id, invitation.Id), ErrTeamInvitationNotFound)
+	require.ErrorIs(t, DeclineTeamInvitation(other.Id, invitation.Id), ErrTeamInvitationNotFound)
+
+	require.NoError(t, DB.Model(managerMember).Update("capabilities", `["manage_members"]`).Error)
+	require.Error(t, AcceptTeamInvitation(invitee.Id, invitation.Id))
+	_, err = GetTeamMemberByUserId(invitee.Id)
+	require.ErrorIs(t, err, ErrTeamMemberNotFound)
+
+	require.NoError(t, DB.Model(managerMember).Update("capabilities", `["manage_members","view_usage"]`).Error)
+	require.NoError(t, AcceptTeamInvitation(invitee.Id, invitation.Id))
+	require.Error(t, AcceptTeamInvitation(invitee.Id, invitation.Id))
+	member, err := GetTeamMemberByUserId(invitee.Id)
+	require.NoError(t, err)
+	assert.True(t, member.HasCapability(TeamCapabilityViewUsage))
+
+	link, raw, err := CreateTeamLinkInvitation(team.Id, 1, TeamRoleAdmin, nil, nil)
+	require.NoError(t, err)
+	_, total, err := ListPendingJoinRequests(team.Id, 0, 10)
+	require.NoError(t, err)
+	assert.Zero(t, total)
+	_, err = ApplyTeamJoinLink(other.Id, other.Username, raw)
+	require.NoError(t, err)
+	second := insertTestUser(t, 13, "second")
+	_, err = ApplyTeamJoinLink(second.Id, second.Username, raw)
+	require.Error(t, err)
+	require.Error(t, ApproveTeamJoinRequest(team.Id, link.Id, 0, manager.Id))
+	require.NoError(t, DB.Model(link).Update("expires_at", common.GetTimestamp()-1).Error)
+	require.Error(t, ApproveTeamJoinRequest(team.Id, link.Id, 0, 1))
+	_, err = GetTeamMemberByUserId(other.Id)
+	require.ErrorIs(t, err, ErrTeamMemberNotFound)
+}
+
+func TestPersonalTokenManagementExcludesTeamKeys(t *testing.T) {
+	truncateTables(t)
+	const userId = 10
+	personal := &Token{UserId: userId, Key: "personal", Name: "personal"}
+	teamKey := &Token{
+		UserId: userId, TeamId: 7, Key: "team", Name: "team",
+		Status: common.TokenStatusDisabled, ModelLimits: "gpt-4o",
+	}
+	require.NoError(t, personal.Insert())
+	require.NoError(t, teamKey.Insert())
+	require.NoError(t, DB.Model(personal).Update("team_id", nil).Error)
+	ids := []int{personal.Id, teamKey.Id}
+
+	listed, err := GetAllUserTokens(userId, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.Equal(t, personal.Id, listed[0].Id)
+	count, err := CountUserTokens(userId)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, count)
+	results, total, err := SearchUserTokens(userId, "team", "", 0, 10)
+	require.NoError(t, err)
+	assert.Empty(t, results)
+	assert.Zero(t, total)
+	_, err = GetTokenByIds(teamKey.Id, userId)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	require.ErrorIs(t, DeleteTokenById(teamKey.Id, userId), gorm.ErrRecordNotFound)
+	keys, err := GetTokenKeysByIds(ids, userId)
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	assert.Equal(t, personal.Id, keys[0].Id)
+	deleted, err := BatchDeleteTokens(ids, userId)
+	require.NoError(t, err)
+	assert.Equal(t, 1, deleted)
+
+	loaded, err := GetTokenByKey(teamKey.Key, true)
+	require.NoError(t, err)
+	assert.Equal(t, common.TokenStatusDisabled, loaded.Status)
+	assert.True(t, loaded.IsModelLimitsEnabled())
+}
+
 func TestStandardTokensFromQuota(t *testing.T) {
 	// 500k quota = 1 USD = 1,000,000 standard tokens (§4.6).
 	assert.Equal(t, int64(0), StandardTokensFromQuota(0))
@@ -445,14 +603,15 @@ func TestTeamTokensLifecycle(t *testing.T) {
 	require.NoError(t, AssignSeatToMember(team.Id, owner.Id, firstAvailableSeatId(t, team.Id), 1))
 
 	// Group must be in the plan snapshot; the fixture plan has "default".
-	token, key, err := CreateTeamToken(team.Id, 1, 1, "my-key", "default", []string{"gpt-4o"}, -1)
+	token, key, err := CreateTeamToken(team.Id, 1, 1, TeamTokenOptions{Name: "my-key", Group: "default", ModelLimits: []string{"gpt-4o"}, ExpiredTime: -1})
 	require.NoError(t, err)
 	require.NotEmpty(t, key)
 	assert.Equal(t, team.Id, token.TeamId)
+	assert.True(t, token.ModelLimitsEnabled)
 	assert.Equal(t, 1, token.TeamCreatedBy)
 	assert.True(t, token.UnlimitedQuota, "team keys carry no per-key quota (§4.9)")
 
-	_, _, err = CreateTeamToken(team.Id, 1, 1, "bad-group", "vip", nil, -1)
+	_, _, err = CreateTeamToken(team.Id, 1, 1, TeamTokenOptions{Name: "bad-group", Group: "vip"})
 	require.Error(t, err, "groups outside the plan are rejected (§6.2)")
 
 	// Masked listing never leaks plaintext.

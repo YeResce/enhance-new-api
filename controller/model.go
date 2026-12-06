@@ -264,7 +264,11 @@ func ListModels(c *gin.Context, modelType int) {
 		}
 	}
 	models := service.GetGroupsEnabledModels(ownerGroups)
+	teamPlan, _ := common.GetContextKeyType[*relaycommon.TeamPlanInfo](c, constant.ContextKeyTeamPlanInfo)
 	for _, modelName := range models {
+		if !teamPlan.ModelAllowedFor(modelName) {
+			continue
+		}
 		if modelLimitEnable {
 			matchingName := ratio_setting.RoutingMatchModelName(modelName)
 			if !tokenModelLimit[modelName] && !tokenModelLimit[matchingName] {

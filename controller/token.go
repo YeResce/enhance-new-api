@@ -268,11 +268,18 @@ func GetTokenUsage(c *gin.Context) {
 		"total_available":      token.RemainQuota,
 		"unlimited_quota":      token.UnlimitedQuota,
 		"model_limits":         token.GetModelLimitsMap(),
-		"model_limits_enabled": token.ModelLimitsEnabled,
+		"model_limits_enabled": token.IsModelLimitsEnabled(),
 		"expires_at":           expiredAt,
 	}
 	// 用户额度只在令牌允许时返回；IP 白名单已由 TokenAuthReadOnly 检查。
-	if token.AllowUserQuotaQuery {
+	if token.AllowUserQuotaQuery && token.TeamId > 0 {
+		available, used, err := model.GetTeamMemberQuota(token.TeamId, token.UserId)
+		if err != nil {
+			common.ApiErrorI18n(c, i18n.MsgTokenGetInfoFailed)
+			return
+		}
+		data["team_quota"] = gin.H{"total_available": available, "total_used": used}
+	} else if token.AllowUserQuotaQuery {
 		userQuota, err := model.GetUserQuota(token.UserId, false)
 		var userUsedQuota int
 		if err == nil {

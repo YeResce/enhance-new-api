@@ -57,6 +57,30 @@ func teamAddonAvailability(sharedPool bool, seat *TeamSeat, account *TeamQuotaAc
 	return seat.AddonBalance
 }
 
+// GetTeamMemberQuota returns the spendable team balance and cycle usage for a key owner.
+func GetTeamMemberQuota(teamId, userId int) (available, used int64, err error) {
+	runtime, err := loadTeamRuntime(userId)
+	if err != nil {
+		return 0, 0, err
+	}
+	if runtime.Team.Id != teamId || !runtime.Team.CanUseKeys() ||
+		!runtime.Member.CanCall() || runtime.Seat == nil || runtime.Seat.Status != TeamSeatStatusActive ||
+		runtime.Subscription == nil || runtime.Subscription.Status != TeamSubscriptionStatusActive || runtime.Snapshot == nil {
+		return 0, 0, ErrTeamTokenNotFound
+	}
+	shared := runtime.Snapshot.SharedPoolEnabled
+	var account TeamQuotaAccount
+	if shared {
+		err := DB.First(&account, "team_id = ?", teamId).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return 0, 0, err
+		}
+	}
+	base := max(0, teamBaseAvailability(shared, runtime.Seat, &account, runtime.Member))
+	addon := max(0, teamAddonAvailability(shared, runtime.Seat, &account))
+	return base + addon, runtime.Member.CycleBaseUsed + runtime.Member.CycleAddonUsed, nil
+}
+
 func teamModeSnapshot(sharedPool bool) string {
 	if sharedPool {
 		return "pool"

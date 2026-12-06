@@ -65,7 +65,7 @@ func AdminGetTeam(c *gin.Context) {
 	}
 	memberDTOs := make([]*TeamMemberDTO, 0, len(members))
 	for _, member := range members {
-		memberDTOs = append(memberDTOs, buildTeamMemberDTO(member, nil))
+		memberDTOs = append(memberDTOs, buildTeamMemberDTO(member, nil, member))
 	}
 	seats, _ := model.ListTeamSeats(teamId)
 	subscription, _ := model.GetRunningTeamSubscriptionByTeamId(teamId)

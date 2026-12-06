@@ -2,8 +2,10 @@ package model
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
 )
 
 // Team keys (TEAM_SUBSCRIPTION_PLAN.md §4.9): created by managers with
@@ -16,8 +18,34 @@ var (
 	ErrTeamTokenReveal   = errors.New("only the owning member can view the full key")
 )
 
+type TeamTokenOptions struct {
+	Name                string   `json:"name"`
+	Group               string   `json:"group"`
+	ModelLimits         []string `json:"model_limits"`
+	ExpiredTime         int64    `json:"expired_time"`
+	RemainQuota         int      `json:"remain_quota"`
+	UnlimitedQuota      *bool    `json:"unlimited_quota"`
+	AllowIps            string   `json:"allow_ips"`
+	AllowTeamQuotaQuery bool     `json:"allow_team_quota_query"`
+	AutoGroups          []string `json:"auto_groups"`
+	CrossGroupRetry     bool     `json:"cross_group_retry"`
+}
+
+// FilterTeamAutoGroups preserves routing order within the current plan.
+func FilterTeamAutoGroups(groupRatios map[string]float64, groups []string) []string {
+	filtered := make([]string, 0, len(groups))
+	seen := make(map[string]bool, len(groups))
+	for _, group := range groups {
+		if _, allowed := groupRatios[group]; allowed && group != "" && group != "auto" && !seen[group] {
+			filtered = append(filtered, group)
+			seen[group] = true
+		}
+	}
+	return filtered
+}
+
 // CreateTeamToken validates the plan/membership rules and creates a team key.
-func CreateTeamToken(teamId int, creatorId int, ownerUserId int, name string, group string, modelLimits []string, expiredTime int64) (*Token, string, error) {
+func CreateTeamToken(teamId int, creatorId int, ownerUserId int, options TeamTokenOptions) (*Token, string, error) {
 	runtime, err := GetTeamRuntimeById(teamId)
 	if err != nil {
 		return nil, "", err
@@ -31,77 +59,87 @@ func CreateTeamToken(teamId int, creatorId int, ownerUserId int, name string, gr
 	if runtime.Snapshot == nil {
 		return nil, "", common.NewMessage("Team plan snapshot is missing")
 	}
-	if group == "" {
+	if options.Group == "" {
 		return nil, "", common.NewMessage("Team key group is required")
 	}
-	if _, ok := runtime.Snapshot.GroupRatios[group]; !ok {
+	if _, ok := runtime.Snapshot.GroupRatios[options.Group]; !ok && options.Group != "auto" {
 		return nil, "", common.NewMessage("Team key group is not included in the plan")
 	}
-	if len(name) > 50 {
+	if len(options.Name) > 50 {
 		return nil, "", common.NewMessage("Token name is too long")
-	}
-
-	member, err := GetTeamMemberByUserId(ownerUserId)
-	if err != nil {
-		return nil, "", common.NewMessage("Token owner is not a team member")
-	}
-	if member.TeamId != teamId || member.Status != TeamMemberStatusActive {
-		return nil, "", common.NewMessage("Token owner is not an active team member")
-	}
-
-	// Per-member key limit from the plan snapshot (§4.9, default 20).
-	var keyCount int64
-	if err := DB.Model(&Token{}).
-		Where("team_id = ? AND user_id = ? AND status = ?", teamId, ownerUserId, common.TokenStatusEnabled).
-		Count(&keyCount).Error; err != nil {
-		return nil, "", err
-	}
-	if runtime.Snapshot.MaxKeysPerMember > 0 && int(keyCount) >= runtime.Snapshot.MaxKeysPerMember {
-		return nil, "", common.NewMessage("Team key limit reached for this member")
 	}
 
 	key, err := common.GenerateKey()
 	if err != nil {
 		return nil, "", err
 	}
+	limits := strings.Join(options.ModelLimits, ",")
+	now := common.GetTimestamp()
+	expiry := options.ExpiredTime
+	if expiry == 0 {
+		expiry = -1
+	}
 	token := &Token{
 		UserId:              ownerUserId,
 		Key:                 key,
 		Status:              common.TokenStatusEnabled,
-		Name:                name,
-		CreatedTime:         common.GetTimestamp(),
-		AccessedTime:        common.GetTimestamp(),
-		ExpiredTime:         expiredTime,
-		UnlimitedQuota:      true,
-		Group:               group,
-		ModelLimits:         joinModelLimits(modelLimits),
+		Name:                options.Name,
+		CreatedTime:         now,
+		AccessedTime:        now,
+		ExpiredTime:         expiry,
+		UnlimitedQuota:      options.UnlimitedQuota == nil || *options.UnlimitedQuota,
+		Group:               options.Group,
+		ModelLimitsEnabled:  limits != "",
+		ModelLimits:         limits,
 		TeamId:              teamId,
 		TeamCreatedBy:       creatorId,
-		AllowUserQuotaQuery: false,
+		AllowUserQuotaQuery: options.AllowTeamQuotaQuery,
 	}
-	if err := token.Insert(); err != nil {
+	if !token.UnlimitedQuota {
+		token.RemainQuota = options.RemainQuota
+	}
+	if options.AllowIps != "" {
+		token.AllowIps = &options.AllowIps
+	}
+	if options.Group == "auto" {
+		token.CrossGroupRetry = options.CrossGroupRetry
+		if err := token.SetAutoGroups(options.AutoGroups); err != nil {
+			return nil, "", err
+		}
+	}
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		var member TeamMember
+		err := lockForUpdate(tx).First(&member, "team_id = ? AND user_id = ?", teamId, ownerUserId).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return common.NewMessage("Token owner is not a team member")
+		}
+		if err != nil {
+			return err
+		}
+		if !member.CanCall() {
+			return common.NewMessage("Token owner is not an active team member")
+		}
+		if limit := runtime.Snapshot.MaxKeysPerMember; limit > 0 {
+			var keyCount int64
+			if err := tx.Model(&Token{}).
+				Where("team_id = ? AND user_id = ? AND status = ?", teamId, ownerUserId, common.TokenStatusEnabled).
+				Count(&keyCount).Error; err != nil {
+				return err
+			}
+			if keyCount >= int64(limit) {
+				return common.NewMessage("Team key limit reached for this member")
+			}
+		}
+		return tx.Create(token).Error
+	}); err != nil {
 		return nil, "", err
 	}
 	InsertTeamAuditLog(&TeamAuditLog{
 		TeamId: teamId, ActorId: creatorId, Action: "token.create",
 		TargetType: "token", TargetId: token.Id,
-		Detail: group,
+		Detail: options.Group,
 	})
 	return token, key, nil
-}
-
-func joinModelLimits(models []string) string {
-	if len(models) == 0 {
-		return ""
-	}
-	result := ""
-	for i, m := range models {
-		if i > 0 {
-			result += ","
-		}
-		result += m
-	}
-	return result
 }
 
 // ListTeamTokens returns the team's keys; the caller controls which fields to

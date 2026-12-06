@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -69,4 +70,17 @@ func TestGetRequestAutoGroupsDoesNotFallBackAfterPermissionChange(t *testing.T) 
 	groups := GetRequestAutoGroups(ctx, "default")
 
 	assert.Empty(t, groups)
+}
+
+func TestGetRequestAutoGroupsUsesTeamPlanAndPreservesOrder(t *testing.T) {
+	configureRequestAutoGroupsTest(t)
+	ctx := newRequestAutoGroupsContext()
+	common.SetContextKey(ctx, constant.ContextKeyTeamPlanInfo, &relaycommon.TeamPlanInfo{
+		GroupRatios: map[string]float64{"default": 1, "svip": 2},
+	})
+	assert.Equal(t, []string{"default", "svip"}, GetRequestAutoGroups(ctx, "default"))
+	common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"revoked", "svip", "default"})
+	assert.Equal(t, []string{"svip", "default"}, GetRequestAutoGroups(ctx, "default"))
+	common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"revoked"})
+	assert.Empty(t, GetRequestAutoGroups(ctx, "default"))
 }

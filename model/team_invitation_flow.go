@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
@@ -30,10 +31,11 @@ func GetAvailableTeamSeatForUpdate(tx *gorm.DB, teamId int) (*TeamSeat, error) {
 }
 
 func inviteeHintFor(username string) string {
-	if len(username) <= 2 {
+	characters := []rune(username)
+	if len(characters) <= 2 {
 		return username
 	}
-	return username[:1] + "***" + username[len(username)-1:]
+	return string(characters[0]) + "***" + string(characters[len(characters)-1])
 }
 
 // validateTeamInvitationGuard checks the shared preconditions of every
@@ -59,25 +61,46 @@ func encodeCapabilities(capabilities []string) (string, error) {
 	return string(data), nil
 }
 
-func encodeModelLimits(models []string) string {
-	if len(models) == 0 {
-		return ""
+func validateTeamInvitationGrant(tx *gorm.DB, teamId int, inviterId int, role string, capabilities []string, modelLimits string) error {
+	var inviter TeamMember
+	err := lockForUpdate(tx).First(&inviter, "team_id = ? AND user_id = ?", teamId, inviterId).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
 	}
-	// TeamMember.ModelLimits mirrors Token.ModelLimits: comma separated.
-	result := ""
-	for i, m := range models {
-		if i > 0 {
-			result += ","
+	if err != nil || inviter.Status == TeamMemberStatusSuspended || !inviter.HasCapability(TeamCapabilityManageMembers) {
+		return common.NewMessage("You do not have permission to perform this team action")
+	}
+	if role != TeamRoleMember && role != TeamRoleAdmin {
+		return common.NewMessage("Invalid team role")
+	}
+	if role == TeamRoleAdmin && inviter.Role != TeamRoleOwner {
+		return common.NewMessage("Only the team owner can change member roles")
+	}
+	for _, capability := range capabilities {
+		if !inviter.HasCapability(capability) {
+			return common.NewMessage("Cannot grant capabilities beyond your own")
 		}
-		result += m
 	}
-	return result
+	if modelLimits != "" && !inviter.HasCapability(TeamCapabilityManageModels) {
+		return common.NewMessage("You do not have permission to perform this team action")
+	}
+	return nil
+}
+
+func (invitation *TeamInvitation) validateGrant(tx *gorm.DB, inviterId int) error {
+	var capabilities []string
+	if invitation.Capabilities != "" {
+		if err := common.UnmarshalJsonStr(invitation.Capabilities, &capabilities); err != nil {
+			return err
+		}
+	}
+	return validateTeamInvitationGrant(tx, invitation.TeamId, inviterId, invitation.Role, capabilities, invitation.ModelLimits)
 }
 
 // CreateTeamDirectInvitation invites one exact username/email and reserves an
 // available seat. Lookup failures return one generic message to prevent
 // account enumeration (§4.3).
-func CreateTeamDirectInvitation(teamId int, inviterId int, invitee string, role string, capabilities []string, modelLimits []string) (*TeamInvitation, error) {
+func CreateTeamDirectInvitation(teamId int, inviterId int, invitee string, role string, capabilities []string, modelLimits []string, mode ...string) (*TeamInvitation, error) {
 	runtime, err := GetTeamRuntimeById(teamId)
 	if err != nil {
 		return nil, err
@@ -92,16 +115,35 @@ func CreateTeamDirectInvitation(teamId int, inviterId int, invitee string, role 
 		return nil, common.NewMessage("Invalid team role")
 	}
 
+	invitationMode := TeamInvitationModeUsername
+	if len(mode) > 0 {
+		invitationMode = mode[0]
+	}
+	invitee = strings.TrimSpace(invitee)
 	var inviteeUser *User
-	var user User
-	if err := DB.Where("username = ?", invitee).First(&user).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, common.NewMessage("Invitation could not be sent")
+	switch invitationMode {
+	case TeamInvitationModeEmail:
+		inviteeUser, err = GetUniqueUserByEmail(invitee)
+	case TeamInvitationModeUsername:
+		var user User
+		err = DB.First(&user, "username = ?", invitee).Error
+		if err == nil && user.Username != invitee {
+			err = gorm.ErrRecordNotFound
 		}
+		inviteeUser = &user
+	default:
+		return nil, common.NewMessage("Invalid parameters")
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, ErrEmailNotFound) || errors.Is(err, ErrEmailAmbiguous) {
+		return nil, common.NewMessage("Invitation could not be sent")
+	}
+	if err != nil {
 		return nil, err
 	}
-	inviteeUser = &user
-	if _, err := GetTeamMemberByUserId(inviteeUser.Id); err == nil {
+	if _, err := GetTeamMemberByUserId(inviteeUser.Id); !errors.Is(err, ErrTeamMemberNotFound) {
+		if err != nil {
+			return nil, err
+		}
 		return nil, common.NewMessage("Invitation could not be sent")
 	}
 
@@ -112,17 +154,20 @@ func CreateTeamDirectInvitation(teamId int, inviterId int, invitee string, role 
 	now := common.GetTimestamp()
 	invitation := &TeamInvitation{
 		TeamId:        teamId,
-		Mode:          TeamInvitationModeUsername,
+		Mode:          invitationMode,
 		InviterId:     inviterId,
 		InviteeUserId: inviteeUser.Id,
 		InviteeHint:   inviteeHintFor(inviteeUser.Username),
 		Role:          role,
 		Capabilities:  capabilitiesJson,
-		ModelLimits:   encodeModelLimits(modelLimits),
+		ModelLimits:   strings.Join(modelLimits, ","),
 		Status:        TeamInvitationStatusPending,
 		ExpiresAt:     now + int64(TeamInvitationValidityDays)*24*3600,
 	}
 	err = DB.Transaction(func(tx *gorm.DB) error {
+		if err := validateTeamInvitationGrant(tx, teamId, inviterId, role, capabilities, invitation.ModelLimits); err != nil {
+			return err
+		}
 		seat, seatErr := GetAvailableTeamSeatForUpdate(tx, teamId)
 		if seatErr != nil {
 			return seatErr
@@ -187,11 +232,16 @@ func CreateTeamLinkInvitation(teamId int, inviterId int, role string, capabiliti
 		TokenHash:    hash,
 		Role:         role,
 		Capabilities: capabilitiesJson,
-		ModelLimits:  encodeModelLimits(modelLimits),
+		ModelLimits:  strings.Join(modelLimits, ","),
 		Status:       TeamInvitationStatusPending,
 		ExpiresAt:    now + int64(TeamInvitationValidityDays)*24*3600,
 	}
-	if err := DB.Create(invitation).Error; err != nil {
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := validateTeamInvitationGrant(tx, teamId, inviterId, role, capabilities, invitation.ModelLimits); err != nil {
+			return err
+		}
+		return tx.Create(invitation).Error
+	}); err != nil {
 		return nil, "", err
 	}
 	InsertTeamAuditLog(&TeamAuditLog{
@@ -211,16 +261,42 @@ func ResendTeamInvitation(teamId int, invitationId int, operatorId int) (*TeamIn
 	if invitation.Status != TeamInvitationStatusPending {
 		return nil, "", common.NewMessage("Only pending invitations can be resent")
 	}
+	if invitation.Mode == TeamInvitationModeLink && invitation.InviteeUserId != 0 {
+		return nil, "", common.NewMessage("Join request is already pending")
+	}
 	raw, hash, err := GenerateTeamInvitationToken()
 	if err != nil {
 		return nil, "", err
 	}
+	if invitation.Mode != TeamInvitationModeLink {
+		raw = ""
+	}
 	now := common.GetTimestamp()
-	invitation.TokenHash = hash
-	invitation.ExpiresAt = now + int64(TeamInvitationValidityDays)*24*3600
-	if err := DB.Model(invitation).Select("token_hash", "expires_at", "responded_at").Updates(invitation).Error; err != nil {
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		if err := invitation.validateGrant(tx, invitation.InviterId); err != nil {
+			return err
+		}
+		if operatorId != invitation.InviterId {
+			if err := invitation.validateGrant(tx, operatorId); err != nil {
+				return err
+			}
+		}
+		update := tx.Model(invitation).
+			Where("status = ? AND token_hash = ? AND invitee_user_id = ? AND expires_at > ?", TeamInvitationStatusPending, invitation.TokenHash, invitation.InviteeUserId, now).
+			Updates(map[string]any{"token_hash": hash, "expires_at": now + int64(TeamInvitationValidityDays)*24*3600})
+		if update.Error != nil {
+			return update.Error
+		}
+		if update.RowsAffected != 1 {
+			return common.NewMessage("Only pending invitations can be resent")
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, "", err
 	}
+	invitation.TokenHash = hash
+	invitation.ExpiresAt = now + int64(TeamInvitationValidityDays)*24*3600
 	InsertTeamAuditLog(&TeamAuditLog{
 		TeamId: teamId, ActorId: operatorId, Action: "invitation.resend",
 		TargetType: "invitation", TargetId: invitation.Id,
@@ -239,18 +315,10 @@ func RevokeTeamInvitation(teamId int, invitationId int, operatorId int) error {
 		return common.NewMessage("Only pending invitations can be revoked")
 	}
 	err = DB.Transaction(func(tx *gorm.DB) error {
-		if invitation.SeatId > 0 {
-			seat, seatErr := GetTeamSeatForUpdate(tx, teamId, invitation.SeatId)
-			if seatErr == nil && seat.Status == TeamSeatStatusInvited && seat.InvitationId == invitation.Id {
-				seat.Status = TeamSeatStatusAvailable
-				seat.InvitationId = 0
-				if err := tx.Save(seat).Error; err != nil {
-					return err
-				}
-			}
+		if err := invitation.respond(tx, TeamInvitationStatusRevoked, common.GetTimestamp(), false); err != nil {
+			return err
 		}
-		if err := tx.Model(invitation).
-			Updates(map[string]any{"status": TeamInvitationStatusRevoked, "responded_at": common.GetTimestamp()}).Error; err != nil {
+		if err := invitation.releaseReservedSeat(tx); err != nil {
 			return err
 		}
 		return InsertTeamAuditLogTx(tx, &TeamAuditLog{
@@ -271,25 +339,20 @@ func DeclineTeamInvitation(userId int, invitationId int) error {
 		}
 		return err
 	}
-	if invitation.InviteeUserId != userId {
+	if invitation.Mode == TeamInvitationModeLink || invitation.InviteeUserId != userId {
 		return ErrTeamInvitationNotFound
 	}
 	if invitation.Status != TeamInvitationStatusPending {
 		return common.NewMessage("Team invitation is no longer pending")
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		if invitation.SeatId > 0 {
-			seat, seatErr := GetTeamSeatForUpdate(tx, invitation.TeamId, invitation.SeatId)
-			if seatErr == nil && seat.Status == TeamSeatStatusInvited && seat.InvitationId == invitation.Id {
-				seat.Status = TeamSeatStatusAvailable
-				seat.InvitationId = 0
-				if err := tx.Save(seat).Error; err != nil {
-					return err
-				}
-			}
+		if err := invitation.respond(tx, TeamInvitationStatusDeclined, common.GetTimestamp(), false); err != nil {
+			return err
 		}
-		return tx.Model(&invitation).
-			Updates(map[string]any{"status": TeamInvitationStatusDeclined, "responded_at": common.GetTimestamp()}).Error
+		if err := invitation.releaseReservedSeat(tx); err != nil {
+			return err
+		}
+		return nil
 	})
 }
 
@@ -310,7 +373,10 @@ func ApplyTeamJoinLink(userId int, username string, rawToken string) (*TeamInvit
 	if invitation.IsExpired(now) {
 		return nil, common.NewMessage("Team invitation link has expired")
 	}
-	if _, err := GetTeamMemberByUserId(userId); err == nil {
+	if _, err := GetTeamMemberByUserId(userId); !errors.Is(err, ErrTeamMemberNotFound) {
+		if err != nil {
+			return nil, err
+		}
 		return nil, common.NewMessage("You already belong to a team")
 	}
 	if invitation.InviteeUserId != 0 && invitation.InviteeUserId != userId {
@@ -323,9 +389,17 @@ func ApplyTeamJoinLink(userId int, username string, rawToken string) (*TeamInvit
 	if err := validateTeamInvitationGuard(runtime); err != nil {
 		return nil, err
 	}
-	if err := DB.Model(invitation).
-		Updates(map[string]any{"invitee_user_id": userId, "invitee_hint": inviteeHintFor(username)}).Error; err != nil {
-		return nil, err
+	if invitation.InviteeUserId == userId {
+		return invitation, nil
+	}
+	update := DB.Model(invitation).
+		Where("token_hash = ? AND status = ? AND invitee_user_id = 0 AND expires_at > ?", invitation.TokenHash, TeamInvitationStatusPending, now).
+		Updates(map[string]any{"invitee_user_id": userId, "invitee_hint": inviteeHintFor(username)})
+	if update.Error != nil {
+		return nil, update.Error
+	}
+	if update.RowsAffected != 1 {
+		return nil, common.NewMessage("Team invitation link is no longer available")
 	}
 	invitation.InviteeUserId = userId
 	invitation.InviteeHint = inviteeHintFor(username)
@@ -347,6 +421,9 @@ func ApproveTeamJoinRequest(teamId int, invitationId int, seatId int, operatorId
 		return common.NewMessage("Join request has no applicant")
 	}
 	now := common.GetTimestamp()
+	if invitation.IsExpired(now) {
+		return common.NewMessage("Team invitation has expired")
+	}
 	runtime, err := GetTeamRuntimeById(teamId)
 	if err != nil {
 		return err
@@ -354,13 +431,24 @@ func ApproveTeamJoinRequest(teamId int, invitationId int, seatId int, operatorId
 	if err := validateTeamInvitationGuard(runtime); err != nil {
 		return err
 	}
-	// Pre-check outside the transaction: reading the global DB inside an open
-	// transaction starves the single-connection test database; the member
-	// unique index still guards the race.
-	if _, err := GetTeamMemberByUserId(invitation.InviteeUserId); err == nil {
-		return common.NewMessage("The applicant already belongs to a team")
+	if _, err := GetTeamMemberByUserId(invitation.InviteeUserId); !errors.Is(err, ErrTeamMemberNotFound) {
+		if err == nil {
+			return common.NewMessage("The applicant already belongs to a team")
+		}
+		return err
 	}
 	err = DB.Transaction(func(tx *gorm.DB) error {
+		if err := invitation.validateGrant(tx, invitation.InviterId); err != nil {
+			return err
+		}
+		if operatorId != invitation.InviterId {
+			if err := invitation.validateGrant(tx, operatorId); err != nil {
+				return err
+			}
+		}
+		if err := invitation.respond(tx, TeamInvitationStatusApproved, now, true); err != nil {
+			return err
+		}
 		member := &TeamMember{
 			TeamId:       teamId,
 			UserId:       invitation.InviteeUserId,
@@ -388,10 +476,6 @@ func ApproveTeamJoinRequest(teamId int, invitationId int, seatId int, operatorId
 				return err
 			}
 		}
-		if err := tx.Model(invitation).
-			Updates(map[string]any{"status": TeamInvitationStatusApproved, "responded_at": now}).Error; err != nil {
-			return err
-		}
 		return InsertTeamAuditLogTx(tx, &TeamAuditLog{
 			TeamId: teamId, ActorId: operatorId, Action: "join_request.approve",
 			TargetType: "member", TargetId: member.Id,
@@ -410,12 +494,11 @@ func RejectTeamJoinRequest(teamId int, invitationId int, operatorId int) error {
 	if err != nil {
 		return err
 	}
-	if invitation.Mode != TeamInvitationModeLink || invitation.Status != TeamInvitationStatusPending {
+	if invitation.Mode != TeamInvitationModeLink || invitation.Status != TeamInvitationStatusPending || invitation.InviteeUserId <= 0 {
 		return common.NewMessage("Join request is not pending")
 	}
 	err = DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(invitation).
-			Updates(map[string]any{"status": TeamInvitationStatusDeclined, "responded_at": common.GetTimestamp()}).Error; err != nil {
+		if err := invitation.respond(tx, TeamInvitationStatusDeclined, common.GetTimestamp(), false); err != nil {
 			return err
 		}
 		return InsertTeamAuditLogTx(tx, &TeamAuditLog{
@@ -436,10 +519,7 @@ func AcceptTeamInvitation(userId int, invitationId int) error {
 		}
 		return err
 	}
-	if invitation.Mode == TeamInvitationModeLink {
-		return common.NewMessage("Use the join request flow for link invitations")
-	}
-	if invitation.InviteeUserId != userId {
+	if invitation.Mode == TeamInvitationModeLink || invitation.InviteeUserId != userId {
 		return ErrTeamInvitationNotFound
 	}
 	now := common.GetTimestamp()
@@ -449,8 +529,11 @@ func AcceptTeamInvitation(userId int, invitationId int) error {
 	if invitation.IsExpired(now) {
 		return common.NewMessage("Team invitation has expired")
 	}
-	if _, err := GetTeamMemberByUserId(userId); err == nil {
-		return common.NewMessage("You already belong to a team")
+	if _, err := GetTeamMemberByUserId(userId); !errors.Is(err, ErrTeamMemberNotFound) {
+		if err == nil {
+			return common.NewMessage("You already belong to a team")
+		}
+		return err
 	}
 	runtime, err := GetTeamRuntimeById(invitation.TeamId)
 	if err != nil {
@@ -460,6 +543,12 @@ func AcceptTeamInvitation(userId int, invitationId int) error {
 		return err
 	}
 	err = DB.Transaction(func(tx *gorm.DB) error {
+		if err := invitation.validateGrant(tx, invitation.InviterId); err != nil {
+			return err
+		}
+		if err := invitation.respond(tx, TeamInvitationStatusApplied, now, true); err != nil {
+			return err
+		}
 		if invitation.SeatId <= 0 {
 			return common.NewMessage("Team seat is unavailable")
 		}
@@ -488,10 +577,6 @@ func AcceptTeamInvitation(userId int, invitationId int) error {
 		if err := activateSeatForMemberTx(tx, runtime, member, seat, now); err != nil {
 			return err
 		}
-		if err := tx.Model(invitation).
-			Updates(map[string]any{"status": TeamInvitationStatusApplied, "responded_at": now}).Error; err != nil {
-			return err
-		}
 		return InsertTeamAuditLogTx(tx, &TeamAuditLog{
 			TeamId: invitation.TeamId, ActorId: userId, Action: "invitation.accept",
 			TargetType: "member", TargetId: member.Id,
@@ -508,9 +593,23 @@ func AcceptTeamInvitation(userId int, invitationId int) error {
 // user so the invitee can discover and accept them.
 func ListSelfTeamInvitations(userId int) ([]*TeamInvitation, error) {
 	var invitations []*TeamInvitation
-	err := DB.Where("invitee_user_id = ? AND status = ?", userId, TeamInvitationStatusPending).
+	err := DB.Where("invitee_user_id = ? AND status = ? AND expires_at > ?", userId, TeamInvitationStatusPending, common.GetTimestamp()).
 		Order("id desc").Find(&invitations).Error
 	return invitations, err
+}
+
+func GetAcceptedTeamInvitationById(id int) (*TeamInvitation, error) {
+	if id <= 0 {
+		return nil, ErrTeamInvitationNotFound
+	}
+	var invitation TeamInvitation
+	if err := DB.First(&invitation, "id = ? AND status = ?", id, TeamInvitationStatusApplied).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrTeamInvitationNotFound
+		}
+		return nil, err
+	}
+	return &invitation, nil
 }
 
 // maskInvitationForSelf hides audit-only fields from the invitee view.
@@ -518,4 +617,20 @@ func (i *TeamInvitation) MaskForSelf() *TeamInvitation {
 	masked := *i
 	masked.TokenHash = ""
 	return &masked
+}
+
+func (invitation *TeamInvitation) respond(tx *gorm.DB, status string, now int64, requireUnexpired bool) error {
+	query := tx.Model(invitation).
+		Where("status = ? AND invitee_user_id = ?", TeamInvitationStatusPending, invitation.InviteeUserId)
+	if requireUnexpired {
+		query = query.Where("expires_at > ?", now)
+	}
+	update := query.Updates(map[string]any{"status": status, "responded_at": now})
+	if update.Error != nil {
+		return update.Error
+	}
+	if update.RowsAffected != 1 {
+		return common.NewMessage("Team invitation is no longer pending")
+	}
+	return nil
 }

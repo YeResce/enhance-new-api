@@ -526,6 +526,18 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 			return
 		}
 
+		if token.TeamId > 0 {
+			if token.Status == common.TokenStatusExpired ||
+				(token.ExpiredTime > 0 && token.ExpiredTime <= common.GetTimestamp()) {
+				common.ApiErrorStatus(c, http.StatusUnauthorized, errors.New(common.TranslateMessage(c, i18n.MsgTokenInvalid)))
+				c.Abort()
+				return
+			}
+			if !setupTeamBillingContext(c, token) {
+				return
+			}
+		}
+
 		c.Set("id", token.UserId)
 		c.Set("token_id", token.Id)
 		c.Set("token_key", token.Key)
@@ -687,7 +699,7 @@ func setupTeamBillingContext(c *gin.Context, token *model.Token) bool {
 		abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgTeamMembershipRevoked))
 		return false
 	}
-	if runtime.Team == nil || !runtime.Team.CanUseKeys() {
+	if runtime.Team == nil || runtime.Team.Id != token.TeamId || !runtime.Team.CanUseKeys() {
 		abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgTeamUnavailable))
 		return false
 	}
@@ -713,7 +725,7 @@ func setupTeamBillingContext(c *gin.Context, token *model.Token) bool {
 		abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgTeamGroupUnavailable, map[string]any{"Group": ""}))
 		return false
 	}
-	if _, ok := runtime.Snapshot.GroupRatios[tokenGroup]; !ok {
+	if _, ok := runtime.Snapshot.GroupRatios[tokenGroup]; !ok && tokenGroup != "auto" {
 		abortWithOpenAiMessage(c, http.StatusForbidden,
 			i18n.T(c, i18n.MsgTeamGroupUnavailable, map[string]any{"Group": tokenGroup}))
 		return false
@@ -775,7 +787,7 @@ func SetupContextForToken(c *gin.Context, token *model.Token, parts ...string) e
 	if !token.UnlimitedQuota {
 		c.Set("token_quota", token.RemainQuota)
 	}
-	if token.ModelLimitsEnabled {
+	if token.IsModelLimitsEnabled() {
 		c.Set("token_model_limit_enabled", true)
 		c.Set("token_model_limit", token.GetModelLimitsMap())
 	} else {
@@ -794,7 +806,7 @@ func SetupContextForToken(c *gin.Context, token *model.Token, parts ...string) e
 		}
 	}
 	if len(parts) > 1 {
-		if model.IsAdmin(token.UserId) {
+		if token.TeamId == 0 && model.IsAdmin(token.UserId) {
 			id, err := strconv.Atoi(parts[1])
 			if err != nil {
 				abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidChannelId))

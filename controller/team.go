@@ -1,12 +1,17 @@
 package controller
 
 import (
+	"errors"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/gin-gonic/gin"
 )
 
@@ -21,12 +26,12 @@ type TeamMemberDTO struct {
 	Status       string   `json:"status"`
 	Capabilities []string `json:"capabilities"`
 	ModelLimits  string   `json:"model_limits"`
-	BaseLimit    int64    `json:"base_limit"`
+	BaseLimit    *int64   `json:"base_limit,omitempty"`
 
-	CycleBaseUsed       int64 `json:"cycle_base_used"`
-	CycleAddonUsed      int64 `json:"cycle_addon_used"`
-	CycleStandardTokens int64 `json:"cycle_standard_tokens"`
-	CycleRequests       int   `json:"cycle_requests"`
+	CycleBaseUsed       *int64 `json:"cycle_base_used,omitempty"`
+	CycleAddonUsed      *int64 `json:"cycle_addon_used,omitempty"`
+	CycleStandardTokens *int64 `json:"cycle_standard_tokens,omitempty"`
+	CycleRequests       *int   `json:"cycle_requests,omitempty"`
 
 	SeatId     int    `json:"seat_id"`
 	SeatStatus string `json:"seat_status"`
@@ -85,31 +90,39 @@ func teamCapabilitiesList(member *model.TeamMember) []string {
 			model.TeamCapabilityManageModels,
 		}
 	}
-	var caps []string
+	caps := []string{}
 	if member.Capabilities != "" {
 		_ = common.UnmarshalJsonStr(member.Capabilities, &caps)
 	}
 	return caps
 }
 
-func buildTeamMemberDTO(member *model.TeamMember, seat *model.TeamSeat) *TeamMemberDTO {
+func buildTeamMemberDTO(member *model.TeamMember, seat *model.TeamSeat, viewer *model.TeamMember) *TeamMemberDTO {
 	dto := &TeamMemberDTO{
-		Id:                  member.Id,
-		UserId:              member.UserId,
-		Role:                member.Role,
-		Status:              member.Status,
-		ModelLimits:         member.ModelLimits,
-		BaseLimit:           member.BaseLimit,
-		CycleBaseUsed:       member.CycleBaseUsed,
-		CycleAddonUsed:      member.CycleAddonUsed,
-		CycleStandardTokens: member.CycleStandardTokens,
-		CycleRequests:       member.CycleRequests,
-		JoinedAt:            member.JoinedAt,
-		ActivatedAt:         member.ActivatedAt,
+		Id:          member.Id,
+		UserId:      member.UserId,
+		Role:        member.Role,
+		Status:      member.Status,
+		ModelLimits: member.ModelLimits,
+		JoinedAt:    member.JoinedAt,
+		ActivatedAt: member.ActivatedAt,
+	}
+	if viewer != nil {
+		canViewUsage := viewer.Id == member.Id || viewer.HasCapability(model.TeamCapabilityViewUsage)
+		if canViewUsage {
+			dto.CycleBaseUsed = &member.CycleBaseUsed
+			dto.CycleAddonUsed = &member.CycleAddonUsed
+			dto.CycleStandardTokens = &member.CycleStandardTokens
+			dto.CycleRequests = &member.CycleRequests
+		}
+		if canViewUsage || viewer.HasCapability(model.TeamCapabilityManageBilling) {
+			dto.BaseLimit = &member.BaseLimit
+		}
 	}
 	dto.Capabilities = teamCapabilitiesList(member)
-	if username, err := model.GetUsernameById(member.UserId, false); err == nil {
-		dto.Username = username
+	if user, err := model.GetUserById(member.UserId, false); err == nil {
+		dto.Username = user.Username
+		dto.DisplayName = user.DisplayName
 	}
 	if seat != nil {
 		dto.SeatId = seat.Id
@@ -144,16 +157,41 @@ func GetTeamSelf(c *gin.Context) {
 	userId := c.GetInt("id")
 	runtime, err := model.GetTeamRuntime(userId)
 	if err != nil {
-		common.ApiSuccess(c, nil)
+		if errors.Is(err, model.ErrTeamMemberNotFound) {
+			common.ApiSuccess(c, nil)
+		} else {
+			common.ApiError(c, err)
+		}
 		return
 	}
 	quota := buildTeamQuotaSummary(runtime)
+	keyGroups := []string{}
+	keyModels := []string{}
+	keyAutoGroups := []string{}
+	if runtime.Snapshot != nil {
+		keyGroups = append(keyGroups, slices.Sorted(maps.Keys(runtime.Snapshot.GroupRatios))...)
+		keyGroups = model.FilterTeamAutoGroups(runtime.Snapshot.GroupRatios, keyGroups)
+		if runtime.Member.HasCapability(model.TeamCapabilityManageKeys) {
+			plan := relaycommon.TeamPlanInfo{AllowedModels: runtime.Snapshot.AllowedModels}
+			for _, name := range service.GetGroupsEnabledModels(keyGroups) {
+				if plan.ModelAllowed(name) {
+					keyModels = append(keyModels, name)
+				}
+			}
+			slices.Sort(keyModels)
+			keyAutoGroups = model.FilterTeamAutoGroups(runtime.Snapshot.GroupRatios, setting.GetAutoGroups())
+		}
+	}
 	common.ApiSuccess(c, gin.H{
-		"team":         runtime.Team,
-		"member":       buildTeamMemberDTO(runtime.Member, runtime.Seat),
-		"seat":         runtime.Seat,
-		"subscription": runtime.Subscription,
-		"quota":        quota,
+		"team":                runtime.Team,
+		"member":              buildTeamMemberDTO(runtime.Member, runtime.Seat, runtime.Member),
+		"seat":                runtime.Seat,
+		"subscription":        runtime.Subscription,
+		"quota":               quota,
+		"key_groups":          keyGroups,
+		"key_models":          keyModels,
+		"key_auto_groups":     keyAutoGroups,
+		"max_key_auto_groups": setting.GetMaxTokenAutoGroups(),
 	})
 }
 
@@ -170,7 +208,7 @@ func buildTeamQuotaSummary(runtime *model.TeamRuntime) gin.H {
 		summary["member_addon_used"] = member.CycleAddonUsed
 		summary["member_base_limit"] = member.BaseLimit
 	}
-	if runtime.Snapshot != nil && runtime.Snapshot.SharedPoolEnabled {
+	if runtime.Member.HasCapability(model.TeamCapabilityViewUsage) && runtime.Snapshot != nil && runtime.Snapshot.SharedPoolEnabled {
 		if account, err := model.GetOrCreateTeamQuotaAccount(runtime.Team.Id); err == nil {
 			summary["pool_cycle_granted"] = account.PoolCycleGranted
 			summary["pool_cycle_used"] = account.PoolCycleUsed
@@ -256,7 +294,7 @@ func ListTeamMembers(c *gin.Context) {
 	}
 	dtos := make([]*TeamMemberDTO, 0, len(members))
 	for _, member := range members {
-		dtos = append(dtos, buildTeamMemberDTO(member, seatByMember[member.Id]))
+		dtos = append(dtos, buildTeamMemberDTO(member, seatByMember[member.Id], runtime.Member))
 	}
 	common.ApiSuccess(c, dtos)
 }
@@ -264,7 +302,7 @@ func ListTeamMembers(c *gin.Context) {
 // updateMemberFields applies role/capabilities/model scope/base limit with
 // the capability rules of §3.2: admins cannot manage the owner and cannot
 // grant capabilities beyond their own.
-func updateMemberFields(c *gin.Context, runtime *model.TeamRuntime, member *model.TeamMember, req *UpdateTeamMemberRequest) error {
+func updateMemberFields(runtime *model.TeamRuntime, member *model.TeamMember, req *UpdateTeamMemberRequest) error {
 	caller := runtime.Member
 	if member.Role == model.TeamRoleOwner {
 		return common.NewMessage("The team owner cannot be modified")
@@ -284,16 +322,10 @@ func updateMemberFields(c *gin.Context, runtime *model.TeamRuntime, member *mode
 			return common.NewMessage("You do not have permission to perform this team action")
 		}
 		if caller.Role != model.TeamRoleOwner {
+			existing := teamCapabilitiesList(member)
 			own := teamCapabilitiesList(caller)
 			for _, cap := range req.Capabilities {
-				granted := false
-				for _, o := range own {
-					if o == cap {
-						granted = true
-						break
-					}
-				}
-				if !granted {
+				if !slices.Contains(existing, cap) && !slices.Contains(own, cap) {
 					return common.NewMessage("Cannot grant capabilities beyond your own")
 				}
 			}
@@ -341,11 +373,38 @@ func UpdateTeamMember(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if err := updateMemberFields(c, runtime, member, &req); err != nil {
+	previousCapabilities := member.Capabilities
+	if err := updateMemberFields(runtime, member, &req); err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	if err := model.DB.Save(member).Error; err != nil {
+	fields := map[string]any{}
+	query := model.DB.Model(member).Where("team_id = ? AND role <> ?", runtime.Team.Id, model.TeamRoleOwner)
+	if req.Role != nil {
+		fields["role"] = member.Role
+	}
+	if req.Capabilities != nil {
+		fields["capabilities"] = member.Capabilities
+		if runtime.Member.Role != model.TeamRoleOwner {
+			query = query.Where("capabilities = ? OR (capabilities IS NULL AND ? = '')", previousCapabilities, previousCapabilities)
+		}
+	}
+	if req.ModelLimits != nil {
+		fields["model_limits"] = member.ModelLimits
+	}
+	if req.BaseLimit != nil {
+		fields["base_limit"] = member.BaseLimit
+	}
+	if len(fields) == 0 {
+		common.ApiSuccess(c, buildTeamMemberDTO(member, nil, runtime.Member))
+		return
+	}
+	if err := query.Updates(fields).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	member, err = model.GetTeamMemberById(runtime.Team.Id, memberId)
+	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -354,7 +413,7 @@ func UpdateTeamMember(c *gin.Context) {
 		TeamId: runtime.Team.Id, ActorId: runtime.Member.UserId, Action: "member.update",
 		TargetType: "member", TargetId: member.Id,
 	})
-	common.ApiSuccess(c, buildTeamMemberDTO(member, nil))
+	common.ApiSuccess(c, buildTeamMemberDTO(member, nil, runtime.Member))
 }
 
 func RemoveTeamMember(c *gin.Context) {
@@ -410,7 +469,24 @@ func ListTeamSeats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, seats)
+	canViewUsage := runtime.Member.HasCapability(model.TeamCapabilityViewUsage)
+	result := make([]any, 0, len(seats))
+	for _, seat := range seats {
+		if canViewUsage || (seat.MemberId != nil && *seat.MemberId == runtime.Member.Id) {
+			result = append(result, seat)
+			continue
+		}
+		seatView := gin.H{
+			"id": seat.Id, "team_id": seat.TeamId, "seat_index": seat.SeatIndex,
+			"status": seat.Status, "member_id": seat.MemberId,
+			"start_time": seat.StartTime, "end_time": seat.EndTime,
+		}
+		if runtime.Member.HasCapability(model.TeamCapabilityManageBilling) {
+			seatView["allocated_quota"] = seat.AllocatedQuota
+		}
+		result = append(result, seatView)
+	}
+	common.ApiSuccess(c, result)
 }
 
 // ActivateTeamMember assigns an available seat to a pending_activation

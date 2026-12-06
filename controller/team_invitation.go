@@ -60,7 +60,7 @@ func CreateTeamInvitation(c *gin.Context) {
 			return
 		}
 		invitation, err := model.CreateTeamDirectInvitation(
-			runtime.Team.Id, runtime.Member.UserId, req.Invitee, req.Role, req.Capabilities, req.ModelLimits)
+			runtime.Team.Id, runtime.Member.UserId, req.Invitee, req.Role, req.Capabilities, req.ModelLimits, req.Mode)
 		if err != nil {
 			common.ApiError(c, err)
 			return
@@ -110,6 +110,9 @@ func ResendTeamInvitation(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if rawToken == "" {
+		service.NotifyTeamInvitation(invitation.InviteeUserId, runtime.Team.Name)
+	}
 	common.ApiSuccess(c, gin.H{"invitation": maskTeamInvitation(invitation), "token": rawToken})
 }
 
@@ -122,9 +125,18 @@ func ListSelfTeamInvitations(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	result := make([]*model.TeamInvitation, 0, len(invitations))
+	type invitationView struct {
+		*model.TeamInvitation
+		TeamName string `json:"team_name"`
+	}
+	result := make([]invitationView, 0, len(invitations))
 	for _, invitation := range invitations {
-		result = append(result, maskTeamInvitation(invitation))
+		team, err := model.GetTeamById(invitation.TeamId)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		result = append(result, invitationView{maskTeamInvitation(invitation), team.Name})
 	}
 	common.ApiSuccess(c, result)
 }
@@ -140,9 +152,12 @@ func AcceptTeamInvitation(c *gin.Context) {
 		return
 	}
 	// 通知团队所有者（§11.1）：邀请接受后触发，失败不影响业务。
-	if invitation, err := model.GetTeamInvitationById(0, invitationId); err == nil {
+	if invitation, err := model.GetAcceptedTeamInvitationById(invitationId); err == nil {
 		if team, err := model.GetTeamById(invitation.TeamId); err == nil {
-			service.NotifyTeamMemberJoined(team.OwnerId, c.GetString("username"), team.Name)
+			user, userErr := model.GetUserById(userId, false)
+			if userErr == nil {
+				service.NotifyTeamMemberJoined(team.OwnerId, user.Username, team.Name)
+			}
 		}
 	}
 	common.ApiSuccess(c, nil)
