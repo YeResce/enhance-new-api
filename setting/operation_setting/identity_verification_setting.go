@@ -159,6 +159,11 @@ func (s *IdentityVerificationSetting) DefaultEnterpriseBodyTemplate() string {
 	return defaultIdentityVerificationEnterpriseBodyTemplate
 }
 
+func (s *IdentityVerificationSetting) EnterpriseRequiresLegalRepresentative() bool {
+	return strings.Contains(s.EnterpriseBodyTemplate, "{{legal_person_name}}") ||
+		strings.Contains(s.EnterpriseBodyTemplate, "{{legal_person_id_number}}")
+}
+
 // VerificationTypes lists the verification types users may choose, in display
 // order. The master switch still decides whether verification is offered.
 func (s *IdentityVerificationSetting) VerificationTypes() []string {
@@ -351,8 +356,17 @@ func applyIdentityVerificationField(setting *IdentityVerificationSetting, field,
 		}
 		setting.EnterpriseBodyTemplate = value
 	case "enterprise_success_path":
-		if !validIdentityJSONPath(value) {
+		if len(value) > 128 {
 			return common.NewMessage("Invalid response path")
+		}
+		if strings.TrimSpace(value) != "" {
+			for check := range strings.SplitSeq(value, ",") {
+				path, expected, hasExpected := strings.Cut(check, "=")
+				if strings.TrimSpace(path) == "" || !validIdentityJSONPath(path) ||
+					(hasExpected && strings.TrimSpace(expected) == "") {
+					return common.NewMessage("Invalid response path")
+				}
+			}
 		}
 		setting.EnterpriseSuccessPath = value
 	case "enterprise_success_values":
@@ -570,7 +584,7 @@ func validIdentityJSONPath(path string) bool {
 	if len(path) > 128 {
 		return false
 	}
-	for _, segment := range strings.Split(path, ".") {
+	for segment := range strings.SplitSeq(path, ".") {
 		if segment == "" || len(segment) > 64 {
 			return false
 		}

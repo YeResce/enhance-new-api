@@ -411,6 +411,48 @@ func UpdateOption(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
+	case "console_setting.notifications":
+		notifications, parseErr := console_setting.ParseNotifications(option.Value.(string))
+		if parseErr != nil {
+			common.ApiError(c, parseErr)
+			return
+		}
+		validGroups := ratio_setting.GetGroupRatioCopy()
+		existingUserIDs := make(map[int]struct{})
+		for _, notification := range notifications {
+			for _, group := range notification.Audience.Groups {
+				if _, exists := validGroups[group]; !exists {
+					common.ApiError(c, common.NewMessage("Unknown notification recipient group: {{group}}", map[string]any{"group": group}))
+					return
+				}
+			}
+			for _, userID := range notification.Audience.UserIDs {
+				existingUserIDs[userID] = struct{}{}
+			}
+		}
+		if len(existingUserIDs) > 0 {
+			userIDs := make([]int, 0, len(existingUserIDs))
+			for userID := range existingUserIDs {
+				userIDs = append(userIDs, userID)
+			}
+			sort.Ints(userIDs)
+			foundUserIDs := make(map[int]struct{}, len(userIDs))
+			for start := 0; start < len(userIDs); start += 500 {
+				end := min(start+500, len(userIDs))
+				var existingIDs []int
+				if err = model.DB.Model(&model.User{}).Where("id IN ?", userIDs[start:end]).Pluck("id", &existingIDs).Error; err != nil {
+					common.ApiError(c, err)
+					return
+				}
+				for _, userID := range existingIDs {
+					foundUserIDs[userID] = struct{}{}
+				}
+			}
+			if len(foundUserIDs) != len(existingUserIDs) {
+				common.ApiError(c, common.NewMessage("A notification recipient account does not exist"))
+				return
+			}
+		}
 	case "console_setting.faq":
 		err = console_setting.ValidateConsoleSettings(option.Value.(string), "FAQ")
 		if err != nil {
@@ -435,7 +477,11 @@ func UpdateOption(c *gin.Context) {
 		common.ApiSuccess(c, change)
 		return
 	}
-	err = model.UpdateOption(option.Key, option.Value.(string))
+	if option.Key == console_setting.NotificationsOption {
+		err = model.UpdateOptionsBulk(map[string]string{option.Key: option.Value.(string)})
+	} else {
+		err = model.UpdateOption(option.Key, option.Value.(string))
+	}
 	if err != nil {
 		if errors.Is(err, system_setting.ErrPasskeyRPIDInvalid) {
 			writeSecurityOperationError(c, err)

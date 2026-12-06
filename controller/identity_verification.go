@@ -26,6 +26,9 @@ func GetIdentityVerificationStatus(c *gin.Context) {
 		"restricted_actions": service.IdentityVerificationRestrictedActions(),
 		"provider":           service.IdentityVerificationProviderName(),
 	}
+	if setting.Enabled && setting.EnterpriseEnabled && setting.EnterpriseRequiresLegalRepresentative() {
+		data["enterprise_requires_legal_representative"] = true
+	}
 	if !setting.Enabled {
 		common.ApiSuccess(c, data)
 		return

@@ -31,6 +31,7 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/models", middleware.UserAuth(), controller.DashboardListModels)
 		apiRouter.GET("/status/test", middleware.AdminAuth(), controller.TestStatus)
 		apiRouter.GET("/notice", controller.GetNotice)
+		apiRouter.GET("/notifications", middleware.UserAuth(), middleware.DisableCache(), controller.GetCurrentUserNotifications)
 		apiRouter.GET("/user-agreement", controller.GetUserAgreement)
 		apiRouter.GET("/privacy-policy", controller.GetPrivacyPolicy)
 		apiRouter.GET("/about", controller.GetAbout)
@@ -242,9 +243,9 @@ func SetApiRouter(router *gin.Engine) {
 			teamRoute.POST("/leave", middleware.CriticalRateLimit(), controller.LeaveTeam)
 
 			teamRoute.GET("/invitations", controller.ListTeamInvitations)
-			teamRoute.POST("/invitations", middleware.CriticalRateLimit(), controller.CreateTeamInvitation)
+			teamRoute.POST("/invitations", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.CreateTeamInvitation)
 			teamRoute.DELETE("/invitations/:id", middleware.CriticalRateLimit(), controller.RevokeTeamInvitation)
-			teamRoute.POST("/invitations/:id/resend", middleware.CriticalRateLimit(), controller.ResendTeamInvitation)
+			teamRoute.POST("/invitations/:id/resend", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.ResendTeamInvitation)
 			teamRoute.GET("/invitations/self", controller.ListSelfTeamInvitations)
 			teamRoute.POST("/invitations/:id/accept", middleware.CriticalRateLimit(), controller.AcceptTeamInvitation)
 			teamRoute.POST("/invitations/:id/decline", middleware.CriticalRateLimit(), controller.DeclineTeamInvitation)
@@ -272,8 +273,8 @@ func SetApiRouter(router *gin.Engine) {
 
 			// Team keys (§9.2, §4.9): reveal and revocation stay session-only.
 			teamRoute.GET("/tokens", controller.ListTeamTokens)
-			teamRoute.POST("/tokens", middleware.CriticalRateLimit(), controller.CreateTeamToken)
-			teamRoute.GET("/tokens/:id/key", middleware.CriticalRateLimit(), controller.RevealTeamToken)
+			teamRoute.POST("/tokens", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.CreateTeamToken)
+			teamRoute.GET("/tokens/:id/key", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.RevealTeamToken)
 			teamRoute.DELETE("/tokens/:id", middleware.CriticalRateLimit(), controller.RevokeTeamToken)
 		}
 
@@ -389,6 +390,7 @@ func SetApiRouter(router *gin.Engine) {
 			requestPluginRoute.POST("/dry_run", controller.DryRunRequestPlugins)
 		}
 		registerChannelRoutes(apiRouter)
+		registerTicketRoutes(apiRouter)
 		registerAuthzRoutes(apiRouter)
 		tokenRoute := apiRouter.Group("/token")
 		tokenRoute.Use(middleware.UserAuth())

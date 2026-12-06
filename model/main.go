@@ -397,6 +397,9 @@ func migrateDB() error {
 	if err != nil {
 		return err
 	}
+	if err := MigrateSupportTickets(DB); err != nil {
+		return err
+	}
 	if err := InitializeUserAuthVersions(); err != nil {
 		return err
 	}

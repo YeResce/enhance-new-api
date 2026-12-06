@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -137,6 +138,21 @@ func TestAccessTokenRouteRulesCoverEveryDashboardRoute(t *testing.T) {
 	for _, route := range channelPermissionRoutes {
 		permissionRoutes[route.method+" "+joinPaths("/api/channel", route.path)] = route.permission
 	}
+	for key, permission := range map[string]authz.Permission{
+		"GET /api/admin/tickets/":                       authz.SupportTicketRead,
+		"GET /api/admin/tickets/assignees":              authz.SupportTicketRead,
+		"GET /api/admin/tickets/reply-templates":        authz.SupportTicketRead,
+		"POST /api/admin/tickets/reply-templates":       authz.SupportTicketWrite,
+		"PUT /api/admin/tickets/reply-templates/:id":    authz.SupportTicketWrite,
+		"DELETE /api/admin/tickets/reply-templates/:id": authz.SupportTicketWrite,
+		"GET /api/admin/tickets/:id":                    authz.SupportTicketRead,
+		"POST /api/admin/tickets/:id/replies":           authz.SupportTicketOperate,
+		"POST /api/admin/tickets/:id/internal-notes":    authz.SupportTicketOperate,
+		"PATCH /api/admin/tickets/:id":                  authz.SupportTicketOperate,
+		"POST /api/admin/tickets/:id/read":              authz.SupportTicketRead,
+	} {
+		permissionRoutes[key] = permission
+	}
 	for key, permission := range accessTokenHelperRoutes {
 		permissionRoutes[key] = permission
 	}
@@ -181,6 +197,247 @@ func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
 			assert.Contains(t, recorder.Header().Get("Cache-Control"), "no-store")
 		})
 	}
+}
+
+func TestTeamKeyPlaintextRoutesDisableCaching(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserSession{}, &model.Team{}, &model.TeamMember{}, &model.TeamSeat{}, &model.TeamSubscription{}, &model.TeamAuditLog{}))
+	user := model.User{Username: "team-key-cache", AffCode: "team-key-cache", Role: common.RoleCommonUser, Group: "default", Status: common.UserStatusEnabled, AuthVersion: 1}
+	require.NoError(t, model.DB.Create(&user).Error)
+	session, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "team-key-test")
+	require.NoError(t, err)
+	model.InvalidateTeamRuntimeCache(user.Id)
+	t.Cleanup(func() { model.InvalidateTeamRuntimeCache(user.Id) })
+	team := model.Team{Name: "Studio", OwnerId: user.Id, Status: model.TeamStatusActive}
+	require.NoError(t, model.DB.Create(&team).Error)
+	member := model.TeamMember{TeamId: team.Id, UserId: user.Id, Role: model.TeamRoleOwner, Status: model.TeamMemberStatusActive}
+	require.NoError(t, model.DB.Create(&member).Error)
+	subscription := model.TeamSubscription{
+		TeamId: team.Id, Status: model.TeamSubscriptionStatusActive,
+		EndTime:          common.GetTimestamp() + 3600,
+		BenefitsSnapshot: `{"group_ratios":{"default":1}}`,
+	}
+	require.NoError(t, model.DB.Create(&subscription).Error)
+	engine := gin.New()
+	SetApiRouter(engine)
+
+	create := httptest.NewRequest(http.MethodPost, "/api/team/tokens", strings.NewReader(`{"name":"Studio key","owner_user_id":`+strconv.Itoa(user.Id)+`,"group":"default"}`))
+	create.Header.Set("Content-Type", "application/json")
+	create.Header.Set("Authorization", "Bearer "+session.AccessToken)
+	created := httptest.NewRecorder()
+	engine.ServeHTTP(created, create)
+	delivery := requireTicketAPISuccess[struct {
+		Token model.Token `json:"token"`
+		Key   string      `json:"key"`
+	}](t, created).Data
+	require.NotEmpty(t, delivery.Key)
+	assert.NotEqual(t, delivery.Key, delivery.Token.Key)
+	assert.Contains(t, created.Header().Get("Cache-Control"), "no-store")
+
+	reveal := httptest.NewRequest(http.MethodGet, "/api/team/tokens/"+strconv.Itoa(delivery.Token.Id)+"/key", nil)
+	reveal.Header.Set("Authorization", "Bearer "+session.AccessToken)
+	revealed := httptest.NewRecorder()
+	engine.ServeHTTP(revealed, reveal)
+	result := requireTicketAPISuccess[map[string]string](t, revealed).Data
+	assert.Equal(t, delivery.Key, result["key"])
+	assert.Contains(t, revealed.Header().Get("Cache-Control"), "no-store")
+}
+
+func setNotificationOptionsForTest(t *testing.T, enabled bool, notifications string) {
+	t.Helper()
+
+	common.OptionMapRWMutex.Lock()
+	if common.OptionMap == nil {
+		common.OptionMap = make(map[string]string)
+	}
+	previousEnabled, hadEnabled := common.OptionMap[console_setting.NotificationsEnabledOption]
+	previousNotifications, hadNotifications := common.OptionMap[console_setting.NotificationsOption]
+	common.OptionMap[console_setting.NotificationsEnabledOption] = strconv.FormatBool(enabled)
+	common.OptionMap[console_setting.NotificationsOption] = notifications
+	common.OptionMapRWMutex.Unlock()
+
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		if hadEnabled {
+			common.OptionMap[console_setting.NotificationsEnabledOption] = previousEnabled
+		} else {
+			delete(common.OptionMap, console_setting.NotificationsEnabledOption)
+		}
+		if hadNotifications {
+			common.OptionMap[console_setting.NotificationsOption] = previousNotifications
+		} else {
+			delete(common.OptionMap, console_setting.NotificationsOption)
+		}
+		common.OptionMapRWMutex.Unlock()
+	})
+}
+
+func createNotificationTestUser(t *testing.T, username, group string, role int, scopes []string) (model.User, string) {
+	t.Helper()
+
+	user := model.User{
+		Username: username,
+		AffCode:  username,
+		Role:     role,
+		Group:    group,
+		Status:   common.UserStatusEnabled,
+	}
+	require.NoError(t, model.DB.Create(&user).Error)
+
+	suffix, err := common.GenerateRandomCharsKey(43)
+	require.NoError(t, err)
+	rawToken := model.AccessTokenPrefix + suffix
+	token := model.UserAccessToken{
+		Name:      "notification test",
+		TokenHash: model.AccessTokenFingerprint(rawToken),
+		TokenHint: model.AccessTokenHint(rawToken),
+	}
+	require.NoError(t, token.SetScopes(scopes))
+	require.NoError(t, model.CreateUserAccessToken(user.Id, &token, service.AccessTokenMaxPerUser))
+	return user, rawToken
+}
+
+func requestNotificationTestAPI(engine *gin.Engine, token string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(http.MethodGet, "/api/notifications", nil)
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response := httptest.NewRecorder()
+	engine.ServeHTTP(response, request)
+	return response
+}
+
+func TestNotificationsRequireAuthenticationAndFilterRecipients(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}))
+
+	allUsers := model.User{Username: "notification-all", AffCode: "notification-all", Role: common.RoleCommonUser, Group: "svip", Status: common.UserStatusEnabled}
+	require.NoError(t, model.DB.Create(&allUsers).Error)
+	groupMember, groupToken := createNotificationTestUser(t, "notification-group", "vip", common.RoleCommonUser, []string{"profile:read"})
+	selectedAccount, selectedToken := createNotificationTestUser(t, "notification-selected", "default", common.RoleCommonUser, []string{"profile:read"})
+	_, unrelatedToken := createNotificationTestUser(t, "notification-unrelated", "svip", common.RoleCommonUser, []string{"profile:read"})
+	_, insufficientScopeToken := createNotificationTestUser(t, "notification-no-scope", "default", common.RoleCommonUser, []string{"wallet:read"})
+
+	notifications := []console_setting.Notification{
+		{ID: "all", Type: "info", Title: map[string]string{"en": "All"}, Content: map[string]string{"en": "Everyone"}, Audience: console_setting.NotificationAudience{AllUsers: true}, PublishDate: "2026-12-04T00:00:00Z"},
+		{ID: "group", Type: "success", Title: map[string]string{"en": "Group"}, Content: map[string]string{"en": "Group members"}, Audience: console_setting.NotificationAudience{Groups: []string{"vip"}}, PublishDate: "2026-12-02T00:00:00Z"},
+		{ID: "account", Type: "warning", Title: map[string]string{"en": "Account"}, Content: map[string]string{"en": "Selected account"}, Audience: console_setting.NotificationAudience{UserIDs: []int{selectedAccount.Id}}, PublishDate: "2026-12-03T00:00:00Z"},
+		{ID: "union", Type: "error", Title: map[string]string{"en": "Union"}, Content: map[string]string{"en": "Group or account"}, Audience: console_setting.NotificationAudience{Groups: []string{"vip"}, UserIDs: []int{selectedAccount.Id}}, PublishDate: "2026-12-01T00:00:00Z"},
+	}
+	notificationData, err := common.Marshal(notifications)
+	require.NoError(t, err)
+	setNotificationOptionsForTest(t, true, string(notificationData))
+
+	engine := gin.New()
+	SetApiRouter(engine)
+	assert.Equal(t, http.StatusUnauthorized, requestNotificationTestAPI(engine, "").Code)
+	assert.Equal(t, http.StatusForbidden, requestNotificationTestAPI(engine, insufficientScopeToken).Code)
+
+	for _, test := range []struct {
+		name  string
+		token string
+		want  []string
+	}{
+		{name: "group recipient", token: groupToken, want: []string{"union", "group", "all"}},
+		{name: "specific account recipient", token: selectedToken, want: []string{"union", "account", "all"}},
+		{name: "unrelated account", token: unrelatedToken, want: []string{"all"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := requestNotificationTestAPI(engine, test.token)
+			assert.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			assert.Contains(t, response.Header().Get("Cache-Control"), "no-store")
+			var payload struct {
+				Success bool `json:"success"`
+				Data    []struct {
+					ID string `json:"id"`
+				} `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
+			require.True(t, payload.Success)
+			ids := make([]string, 0, len(payload.Data))
+			for _, notification := range payload.Data {
+				ids = append(ids, notification.ID)
+			}
+			assert.Equal(t, test.want, ids)
+			assert.NotContains(t, response.Body.String(), "audience")
+			assert.NotContains(t, response.Body.String(), "user_ids")
+		})
+	}
+
+	setNotificationOptionsForTest(t, false, string(notificationData))
+	response := requestNotificationTestAPI(engine, groupToken)
+	var disabledPayload struct {
+		Data []any `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &disabledPayload))
+	assert.Empty(t, disabledPayload.Data)
+	assert.Greater(t, groupMember.Id, 0)
+}
+
+func TestNotificationOptionRejectsUnknownRecipients(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.Option{}))
+	setNotificationOptionsForTest(t, false, "[]")
+	root, tokenValue := createNotificationTestUser(t, "notification-root", "default", common.RoleRootUser, []string{"option:write"})
+	recipient, _ := createNotificationTestUser(t, "notification-recipient", "vip", common.RoleCommonUser, []string{"profile:read"})
+
+	engine := gin.New()
+	SetApiRouter(engine)
+	requestOption := func(t *testing.T, audience console_setting.NotificationAudience) *httptest.ResponseRecorder {
+		t.Helper()
+		notification := console_setting.Notification{
+			ID:          "targeted",
+			Type:        "info",
+			Title:       map[string]string{"en": "Update"},
+			Content:     map[string]string{"en": "Details"},
+			Audience:    audience,
+			PublishDate: "2026-12-01T12:00:00Z",
+		}
+		notifications, err := common.Marshal([]console_setting.Notification{notification})
+		require.NoError(t, err)
+		body, err := common.Marshal(map[string]any{
+			"key":   console_setting.NotificationsOption,
+			"value": string(notifications),
+		})
+		require.NoError(t, err)
+		request := httptest.NewRequest(http.MethodPut, "/api/option/", strings.NewReader(string(body)))
+		request.Header.Set("Authorization", "Bearer "+tokenValue)
+		request.Header.Set("Content-Type", "application/json")
+		response := httptest.NewRecorder()
+		engine.ServeHTTP(response, request)
+		return response
+	}
+
+	for _, test := range []struct {
+		name     string
+		audience console_setting.NotificationAudience
+	}{
+		{name: "unknown group", audience: console_setting.NotificationAudience{Groups: []string{"not-configured"}}},
+		{name: "missing account", audience: console_setting.NotificationAudience{UserIDs: []int{root.Id + 100000}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := requestOption(t, test.audience)
+			var payload struct {
+				Success bool `json:"success"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
+			assert.False(t, payload.Success)
+		})
+	}
+
+	response := requestOption(t, console_setting.NotificationAudience{UserIDs: []int{recipient.Id}})
+	var savedPayload struct {
+		Success bool `json:"success"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &savedPayload))
+	assert.True(t, savedPayload.Success)
+
+	var savedOption model.Option
+	require.NoError(t, model.DB.Where("key = ?", console_setting.NotificationsOption).First(&savedOption).Error)
+	var savedNotifications []console_setting.Notification
+	require.NoError(t, common.UnmarshalJsonStr(savedOption.Value, &savedNotifications))
+	require.Len(t, savedNotifications, 1)
+	assert.Equal(t, "targeted", savedNotifications[0].ID)
 }
 
 func TestRegistrationManagementRejectsPersonalAccessTokens(t *testing.T) {

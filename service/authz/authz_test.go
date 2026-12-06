@@ -53,6 +53,24 @@ func TestInitSeedsBuiltInRolesAndPoliciesOnce(t *testing.T) {
 	assert.False(t, Can(3, common.RoleCommonUser, ChannelRead))
 }
 
+func TestSupportTicketPermissionsAreGrantedToAdministrators(t *testing.T) {
+	db := newAuthzTestDB(t)
+	require.NoError(t, Init(db))
+	adminPermissions := PermissionsForRole(BuiltInRoleAdmin)
+	require.Contains(t, adminPermissions, SupportTicketRead)
+	require.Contains(t, adminPermissions, SupportTicketOperate)
+	require.Contains(t, adminPermissions, SupportTicketWrite)
+	assert.True(t, isKnownPermission(SupportTicketRead))
+	assert.True(t, isKnownPermission(SupportTicketOperate))
+	assert.True(t, isKnownPermission(SupportTicketWrite))
+	assert.True(t, Can(2, common.RoleAdminUser, SupportTicketRead))
+	assert.True(t, Can(2, common.RoleAdminUser, SupportTicketOperate))
+	assert.True(t, Can(2, common.RoleAdminUser, SupportTicketWrite))
+	assert.False(t, Can(3, common.RoleCommonUser, SupportTicketRead))
+	assert.False(t, Can(3, common.RoleCommonUser, SupportTicketOperate))
+	assert.False(t, Can(3, common.RoleCommonUser, SupportTicketWrite))
+}
+
 func TestInitOnSlaveOnlyLoadsPolicies(t *testing.T) {
 	wasMaster := common.IsMasterNode
 	common.IsMasterNode = false
@@ -158,6 +176,11 @@ func TestSetUserPermissionsStoresOnlyOverrides(t *testing.T) {
 			ActionBind: false,
 		},
 		ResourceAudit: {ActionRead: false},
+		ResourceSupportTicket: {
+			ActionTicketRead:    true,
+			ActionTicketOperate: true,
+			ActionTicketWrite:   true,
+		},
 	}, ExplicitUserPermissions(42))
 	assert.Equal(t, PermissionsMap{
 		ResourceChannel: {
@@ -190,6 +213,11 @@ func TestSetUserPermissionsStoresOnlyOverrides(t *testing.T) {
 			ActionBind: false,
 		},
 		ResourceAudit: {ActionRead: false},
+		ResourceSupportTicket: {
+			ActionTicketRead:    true,
+			ActionTicketOperate: true,
+			ActionTicketWrite:   true,
+		},
 	}, ExplicitUserPermissions(42))
 	assert.Empty(t, ExplicitUserOverrides(42))
 }

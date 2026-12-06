@@ -43,6 +43,13 @@ func accessTokenScopeRule(scope string) accessTokenRouteRule {
 var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	// router/api-router.go: top level
 	"GET /api/models":                     accessTokenScopeRule("profile:read"),
+	"GET /api/notifications":              accessTokenScopeRule("profile:read"),
+	"GET /api/tickets":                    accessTokenScopeRule("profile:read"),
+	"POST /api/tickets":                   accessTokenScopeRule("profile:write"),
+	"GET /api/tickets/:id":                accessTokenScopeRule("profile:read"),
+	"POST /api/tickets/:id/replies":       accessTokenScopeRule("profile:write"),
+	"PATCH /api/tickets/:id/status":       accessTokenScopeRule("profile:write"),
+	"POST /api/tickets/:id/read":          accessTokenScopeRule("profile:read"),
 	"GET /api/status/test":                accessTokenScopeRule("log:read"),
 	"GET /api/pricing":                    accessTokenAnyRule,
 	"GET /api/perf-metrics/summary":       accessTokenAnyRule,

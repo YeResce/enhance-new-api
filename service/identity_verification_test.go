@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -397,37 +398,94 @@ func TestCallIdentityProviderFormContentType(t *testing.T) {
 
 func TestCallEnterpriseProviderUsesEnterpriseMapping(t *testing.T) {
 	var receivedBody, receivedContentType string
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		payload, err := io.ReadAll(request.Body)
-		require.NoError(t, err)
-		receivedBody, receivedContentType = string(payload), request.Header.Get("Content-Type")
-		_, _ = writer.Write([]byte(`{"data":{"valid":true}}`))
-	}))
-	defer server.Close()
-	useIdentityProviderSetting(t, "", func(setting *operation_setting.IdentityVerificationSetting) {
-		setting.PersonalEnabled = false
-		setting.EnterpriseEnabled = true
-		setting.EnterpriseEndpoint = server.URL
-		setting.EnterpriseContentType = operation_setting.IdentityVerificationContentTypeForm
-		setting.EnterpriseHeaders = "{}"
-		setting.EnterpriseBodyTemplate = "enterprise_name={{enterprise_name}}&credit_code={{credit_code}}"
-		setting.EnterpriseSuccessPath = "data.valid"
-		setting.EnterpriseSuccessValues = "true"
-	})
+	testCases := []struct {
+		name         string
+		responseBody string
+		wantError    error
+	}{
+		{
+			name:         "all four elements match",
+			responseBody: `{"code":"200000","message":"success","data":{"companyNameMatch":"1","creditCodeMatch":"1","legalPerNameMatch":"1","idNoMatch":"1"}}`,
+		},
+		{
+			name:         "one of the four elements does not match",
+			responseBody: `{"code":"200000","data":{"companyNameMatch":"1","creditCodeMatch":"1","legalPerNameMatch":"2","idNoMatch":"1"}}`,
+			wantError:    ErrIdentityProviderRejected,
+		},
+		{
+			name:         "provider reports a failed verification code",
+			responseBody: `{"code":"400000","data":{"companyNameMatch":"1","creditCodeMatch":"1","legalPerNameMatch":"1","idNoMatch":"1"}}`,
+			wantError:    ErrIdentityProviderRejected,
+		},
+		{
+			name:         "provider omits a required match result",
+			responseBody: `{"code":"200000","data":{"companyNameMatch":"1","creditCodeMatch":"1","legalPerNameMatch":"1"}}`,
+			wantError:    ErrIdentityProviderUnavailable,
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				payload, err := io.ReadAll(request.Body)
+				require.NoError(t, err)
+				receivedBody, receivedContentType = string(payload), request.Header.Get("Content-Type")
+				assert.Equal(t, "test-token", request.Header.Get("X-APISpace-Token"))
+				_, _ = writer.Write([]byte(testCase.responseBody))
+			}))
+			defer server.Close()
+			useIdentityProviderSetting(t, "", func(setting *operation_setting.IdentityVerificationSetting) {
+				setting.PersonalEnabled = false
+				setting.EnterpriseEnabled = true
+				setting.EnterpriseEndpoint = server.URL
+				setting.EnterpriseContentType = operation_setting.IdentityVerificationContentTypeForm
+				setting.EnterpriseHeaders = "{}"
+				setting.APIKey = "test-token"
+				setting.APIKeyHeader = "X-APISpace-Token"
+				setting.EnterpriseBodyTemplate = "entName={{enterprise_name}}&legalPerName={{legal_person_name}}&creditCode={{credit_code}}&idNum={{legal_person_id_number}}"
+				setting.EnterpriseSuccessPath = "code=200000,data.companyNameMatch,data.creditCodeMatch,data.legalPerNameMatch,data.idNoMatch"
+				setting.EnterpriseSuccessValues = "1"
+			})
 
-	config := providerConfigFor(
-		operation_setting.GetIdentityVerificationSetting(),
-		operation_setting.IdentityVerificationTypeEnterprise,
-	)
-	outcome, err := callIdentityProvider(t.Context(), config, map[string]string{
-		"enterprise_name": validEnterpriseName,
-		"credit_code":     validCreditCode,
+			setting := operation_setting.GetIdentityVerificationSetting()
+			prepared, err := prepareIdentityInput(setting, IdentityVerificationInput{
+				Type:                operation_setting.IdentityVerificationTypeEnterprise,
+				EnterpriseName:      validEnterpriseName,
+				CreditCode:          validCreditCode,
+				LegalPersonName:     validIdentityName,
+				LegalPersonIdNumber: validIdentityNumber,
+			}, false)
+			require.NoError(t, err)
+			config := providerConfigFor(setting, operation_setting.IdentityVerificationTypeEnterprise)
+			outcome, err := callIdentityProvider(t.Context(), config, prepared.Values)
+			if testCase.wantError != nil {
+				assert.ErrorIs(t, err, testCase.wantError)
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, outcome.Matched)
+			assert.Equal(t, operation_setting.IdentityVerificationContentTypeForm, receivedContentType)
+			assert.Contains(t, receivedBody, "entName="+url.QueryEscape(validEnterpriseName))
+			assert.Contains(t, receivedBody, "legalPerName="+url.QueryEscape(validIdentityName))
+			assert.Contains(t, receivedBody, "creditCode="+validCreditCode)
+			assert.Contains(t, receivedBody, "idNum="+validIdentityNumber)
+			assert.NotContains(t, receivedBody, "{{")
+		})
+	}
+}
+
+func TestEnterpriseSuccessPathOptionAcceptsExpectedValues(t *testing.T) {
+	useIdentityProviderSetting(t, "", func(setting *operation_setting.IdentityVerificationSetting) {
+		setting.Enabled = false
 	})
-	require.NoError(t, err)
-	assert.True(t, outcome.Matched)
-	assert.Equal(t, operation_setting.IdentityVerificationContentTypeForm, receivedContentType)
-	assert.Contains(t, receivedBody, "credit_code="+validCreditCode)
-	assert.NotContains(t, receivedBody, "{{")
+	path := "code=200000,data.companyNameMatch,data.creditCodeMatch,data.legalPerNameMatch,data.idNoMatch"
+	require.NoError(t, operation_setting.ValidateIdentityVerificationOption(
+		"identity_verification_setting.enterprise_success_path",
+		path,
+	))
+	assert.Error(t, operation_setting.ValidateIdentityVerificationOption(
+		"identity_verification_setting.enterprise_success_path",
+		"code=,data.companyNameMatch",
+	))
 }
 
 func TestPrepareEnterpriseIdentity(t *testing.T) {
@@ -450,6 +508,28 @@ func TestPrepareEnterpriseIdentity(t *testing.T) {
 	assert.Equal(t, validCreditCode, prepared.Values["credit_code"])
 	assert.Empty(t, prepared.IdNumberHash)
 	assert.NotEmpty(t, prepared.CreditCodeHash)
+}
+
+func TestPrepareEnterpriseIdentityRequiresLegalRepresentativeWhenTemplateUsesIt(t *testing.T) {
+	useIdentityProviderSetting(t, "", func(setting *operation_setting.IdentityVerificationSetting) {
+		setting.EnterpriseEnabled = true
+		setting.EnterpriseBodyTemplate = "entName={{enterprise_name}}&legalPerName={{legal_person_name}}&creditCode={{credit_code}}&idNum={{legal_person_id_number}}"
+	})
+	setting := operation_setting.GetIdentityVerificationSetting()
+	input := IdentityVerificationInput{
+		Type:           operation_setting.IdentityVerificationTypeEnterprise,
+		EnterpriseName: validEnterpriseName,
+		CreditCode:     validCreditCode,
+	}
+	_, err := prepareIdentityInput(setting, input, true)
+	assert.ErrorIs(t, err, ErrIdentityInputInvalid)
+
+	input.LegalPersonName = validIdentityName
+	input.LegalPersonIdNumber = validIdentityNumber
+	prepared, err := prepareIdentityInput(setting, input, true)
+	require.NoError(t, err)
+	assert.Equal(t, validIdentityName, prepared.Values["legal_person_name"])
+	assert.Equal(t, validIdentityNumber, prepared.Values["legal_person_id_number"])
 }
 
 func TestTestIdentityProviderRejectsInvalidInputWithoutCallingProvider(t *testing.T) {

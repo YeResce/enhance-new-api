@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,13 +48,15 @@ var (
 
 // IdentityVerificationInput is the typed payload of a verification attempt.
 // Personal verification uses RealName and IdNumber; enterprise verification
-// uses EnterpriseName and CreditCode.
+// uses EnterpriseName and CreditCode, with optional legal representative details.
 type IdentityVerificationInput struct {
-	Type           string `json:"verification_type"`
-	RealName       string `json:"real_name"`
-	IdNumber       string `json:"id_number"`
-	EnterpriseName string `json:"enterprise_name"`
-	CreditCode     string `json:"credit_code"`
+	Type                string `json:"verification_type"`
+	RealName            string `json:"real_name"`
+	IdNumber            string `json:"id_number"`
+	EnterpriseName      string `json:"enterprise_name"`
+	CreditCode          string `json:"credit_code"`
+	LegalPersonName     string `json:"legal_person_name"`
+	LegalPersonIdNumber string `json:"legal_person_id_number"`
 }
 
 // IdentityVerificationResult is the safe, non-secret result of a successful
@@ -500,12 +504,25 @@ func prepareIdentityInput(setting *operation_setting.IdentityVerificationSetting
 		if err != nil {
 			return nil, err
 		}
+		values := map[string]string{"enterprise_name": normalizedName, "credit_code": normalizedCode}
+		if setting.EnterpriseRequiresLegalRepresentative() {
+			legalPersonName, err := NormalizeIdentityName(input.LegalPersonName)
+			if err != nil {
+				return nil, err
+			}
+			legalPersonIdNumber, err := NormalizeIdentityNumber(input.LegalPersonIdNumber)
+			if err != nil {
+				return nil, err
+			}
+			values["legal_person_name"] = legalPersonName
+			values["legal_person_id_number"] = legalPersonIdNumber
+		}
 		return &preparedIdentity{
 			Type:                 verificationType,
 			EnterpriseNameMasked: MaskEnterpriseName(normalizedName),
 			CreditCodeMasked:     MaskCreditCode(normalizedCode),
 			CreditCodeHash:       CreditCodeHash(normalizedCode),
-			Values:               map[string]string{"enterprise_name": normalizedName, "credit_code": normalizedCode},
+			Values:               values,
 		}, nil
 	default:
 		return nil, ErrIdentityTypeUnavailable
@@ -630,22 +647,23 @@ func identityProviderLabel(setting *operation_setting.IdentityVerificationSettin
 // identityProviderConfig is the effective request mapping for one verification
 // type. Transport credentials are shared between types.
 type identityProviderConfig struct {
-	Endpoint        string
-	ContentType     string
-	Headers         string
-	BodyTemplate    string
-	DefaultTemplate string
-	SuccessPath     string
-	SuccessValues   string
-	MessagePath     string
-	APIKey          string
-	APIKeyHeader    string
-	APIKeyPrefix    string
-	SignMode        string
-	SignHeader      string
-	TimestampHeader string
-	SignSecret      string
-	TimeoutSeconds  int
+	Endpoint                   string
+	ContentType                string
+	Headers                    string
+	BodyTemplate               string
+	DefaultTemplate            string
+	SuccessPath                string
+	SuccessValues              string
+	MessagePath                string
+	AllowMultipleSuccessChecks bool
+	APIKey                     string
+	APIKeyHeader               string
+	APIKeyPrefix               string
+	SignMode                   string
+	SignHeader                 string
+	TimestampHeader            string
+	SignSecret                 string
+	TimeoutSeconds             int
 }
 
 func providerConfigFor(setting *operation_setting.IdentityVerificationSetting, verificationType string) identityProviderConfig {
@@ -674,6 +692,7 @@ func providerConfigFor(setting *operation_setting.IdentityVerificationSetting, v
 		config.BodyTemplate = setting.EnterpriseBodyTemplate
 		config.DefaultTemplate = setting.DefaultEnterpriseBodyTemplate()
 		config.SuccessPath = setting.EnterpriseSuccessPath
+		config.AllowMultipleSuccessChecks = true
 		config.SuccessValues = setting.EnterpriseSuccessValues
 		config.MessagePath = setting.EnterpriseMessagePath
 	}
@@ -744,25 +763,39 @@ func callIdentityProvider(ctx context.Context, config identityProviderConfig, va
 	if err := common.Unmarshal(payload, &decoded); err != nil {
 		return nil, ErrIdentityProviderUnavailable
 	}
-	value, ok := lookupIdentityJSONPath(decoded, config.SuccessPath)
-	if !ok {
-		return nil, ErrIdentityProviderUnavailable
-	}
 	accepted, err := parseIdentitySuccessValues(config.SuccessValues)
 	if err != nil {
 		return nil, ErrIdentityProviderUnavailable
 	}
-	for _, candidate := range accepted {
-		if strings.EqualFold(strings.TrimSpace(identityValueString(value)), candidate) {
-			outcome.Matched = true
-			break
+	var checks iter.Seq[string]
+	if config.AllowMultipleSuccessChecks {
+		checks = strings.SplitSeq(config.SuccessPath, ",")
+	} else {
+		checks = slices.Values([]string{config.SuccessPath})
+	}
+	for check := range checks {
+		path := check
+		expectedValues := accepted
+		if config.AllowMultipleSuccessChecks {
+			if field, expected, ok := strings.Cut(check, "="); ok {
+				path = field
+				expectedValues = []string{strings.TrimSpace(expected)}
+			}
+		}
+		value, ok := lookupIdentityJSONPath(decoded, path)
+		if !ok {
+			return nil, ErrIdentityProviderUnavailable
+		}
+		actual := strings.TrimSpace(identityValueString(value))
+		if !slices.ContainsFunc(expectedValues, func(candidate string) bool {
+			return strings.EqualFold(actual, candidate)
+		}) {
+			return nil, ErrIdentityProviderRejected
 		}
 	}
+	outcome.Matched = true
 	if message, ok := lookupIdentityJSONPath(decoded, config.MessagePath); ok {
 		outcome.ProviderMessage = truncateIdentityText(identityValueString(message), 256)
-	}
-	if !outcome.Matched {
-		return nil, ErrIdentityProviderRejected
 	}
 	return outcome, nil
 }

@@ -1815,6 +1815,7 @@ func TestIdentityVerificationStatusListsEnabledTypes(t *testing.T) {
 	setting.Enabled = true
 	setting.PersonalEnabled = true
 	setting.EnterpriseEnabled = true
+	setting.EnterpriseBodyTemplate = "enterprise_name={{enterprise_name}}&credit_code={{credit_code}}&legal_person_name={{legal_person_name}}"
 	setting.RestrictedActions = []string{operation_setting.IdentityActionAPICall}
 
 	response := httptest.NewRecorder()
@@ -1826,14 +1827,16 @@ func TestIdentityVerificationStatusListsEnabledTypes(t *testing.T) {
 	var body struct {
 		Success bool `json:"success"`
 		Data    struct {
-			Enabled           bool     `json:"enabled"`
-			Types             []string `json:"types"`
-			RestrictedActions []string `json:"restricted_actions"`
+			Enabled                               bool     `json:"enabled"`
+			Types                                 []string `json:"types"`
+			EnterpriseRequiresLegalRepresentative bool     `json:"enterprise_requires_legal_representative"`
+			RestrictedActions                     []string `json:"restricted_actions"`
 		} `json:"data"`
 	}
 	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &body))
 	assert.True(t, body.Success)
 	assert.True(t, body.Data.Enabled)
 	assert.ElementsMatch(t, []string{"personal", "enterprise"}, body.Data.Types)
+	assert.True(t, body.Data.EnterpriseRequiresLegalRepresentative)
 	assert.Equal(t, []string{operation_setting.IdentityActionAPICall}, body.Data.RestrictedActions)
 }

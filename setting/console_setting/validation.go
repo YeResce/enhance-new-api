@@ -2,6 +2,7 @@ package console_setting
 
 import (
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -33,6 +34,132 @@ func parseJSONArray(jsonStr string, formatErrorKey string) ([]map[string]any, er
 
 func exceedsMaxCharacters(s string, max int) bool {
 	return len(utf16.Encode([]rune(s))) > max
+}
+
+var notificationLanguageCodes = [...]string{"en", "zhCN", "zhTW", "fr", "ru", "ja", "vi"}
+
+var notificationTypes = map[string]struct{}{
+	"info": {}, "success": {}, "warning": {}, "error": {},
+}
+
+type NotificationAudience struct {
+	AllUsers bool     `json:"all_users"`
+	Groups   []string `json:"groups"`
+	UserIDs  []int    `json:"user_ids"`
+}
+
+type Notification struct {
+	ID          string               `json:"id"`
+	Type        string               `json:"type"`
+	Title       map[string]string    `json:"title"`
+	Content     map[string]string    `json:"content"`
+	Audience    NotificationAudience `json:"audience"`
+	PublishDate string               `json:"publishDate"`
+}
+
+func ParseNotifications(settingsStr string) ([]Notification, error) {
+	var notifications []Notification
+	if err := common.UnmarshalJsonStr(settingsStr, &notifications); err != nil {
+		return nil, common.NewMessage("Invalid notifications format: {{error}}", map[string]any{"error": err.Error()})
+	}
+	if notifications == nil {
+		return []Notification{}, nil
+	}
+	if len(notifications) > 100 {
+		return nil, common.NewMessage("Notifications cannot exceed 100 entries")
+	}
+
+	seenIDs := make(map[string]struct{}, len(notifications))
+	for index := range notifications {
+		notification := &notifications[index]
+		position := index + 1
+		notification.ID = strings.TrimSpace(notification.ID)
+		notification.Type = strings.TrimSpace(notification.Type)
+		notification.PublishDate = strings.TrimSpace(notification.PublishDate)
+		if notification.ID == "" || len(notification.ID) > 128 {
+			return nil, common.NewMessage("Notification #{{index}} has an invalid id", map[string]any{"index": position})
+		}
+		if _, exists := seenIDs[notification.ID]; exists {
+			return nil, common.NewMessage("Notification #{{index}} has a duplicate id", map[string]any{"index": position})
+		}
+		seenIDs[notification.ID] = struct{}{}
+		if _, exists := notificationTypes[notification.Type]; !exists {
+			return nil, common.NewMessage("Notification #{{index}} has an invalid type value", map[string]any{"index": position})
+		}
+		if _, err := time.Parse(time.RFC3339, notification.PublishDate); err != nil {
+			return nil, common.NewMessage("Notification #{{index}} has an invalid publish date format", map[string]any{"index": position})
+		}
+		if err := validateNotificationTranslations(notification.Title, position, "title", 200); err != nil {
+			return nil, err
+		}
+		if err := validateNotificationTranslations(notification.Content, position, "content", 5000); err != nil {
+			return nil, err
+		}
+		if len(notification.Audience.Groups) > 50 || len(notification.Audience.UserIDs) > 500 {
+			return nil, common.NewMessage("Notification #{{index}} has too many recipients", map[string]any{"index": position})
+		}
+
+		seenGroups := make(map[string]struct{}, len(notification.Audience.Groups))
+		for groupIndex, group := range notification.Audience.Groups {
+			group = strings.TrimSpace(group)
+			notification.Audience.Groups[groupIndex] = group
+			if group == "" {
+				return nil, common.NewMessage("Notification #{{index}} has an empty recipient group", map[string]any{"index": position})
+			}
+			if _, exists := seenGroups[group]; exists {
+				return nil, common.NewMessage("Notification #{{index}} has a duplicate recipient group", map[string]any{"index": position})
+			}
+			seenGroups[group] = struct{}{}
+		}
+
+		seenUserIDs := make(map[int]struct{}, len(notification.Audience.UserIDs))
+		for _, userID := range notification.Audience.UserIDs {
+			if userID <= 0 {
+				return nil, common.NewMessage("Notification #{{index}} has an invalid recipient account", map[string]any{"index": position})
+			}
+			if _, exists := seenUserIDs[userID]; exists {
+				return nil, common.NewMessage("Notification #{{index}} has a duplicate recipient account", map[string]any{"index": position})
+			}
+			seenUserIDs[userID] = struct{}{}
+		}
+		if !notification.Audience.AllUsers && len(notification.Audience.Groups) == 0 && len(notification.Audience.UserIDs) == 0 {
+			return nil, common.NewMessage("Notification #{{index}} has no recipients", map[string]any{"index": position})
+		}
+	}
+	return notifications, nil
+}
+
+func validateNotificationTranslations(translations map[string]string, index int, field string, maximum int) error {
+	if len(translations) > len(notificationLanguageCodes) {
+		return common.NewMessage("Notification #{{index}} has unsupported {{field}} languages", map[string]any{"index": index, "field": field})
+	}
+	for language, value := range translations {
+		if !slices.Contains(notificationLanguageCodes[:], language) {
+			return common.NewMessage("Notification #{{index}} has an unsupported {{field}} language", map[string]any{"index": index, "field": field})
+		}
+		if exceedsMaxCharacters(value, maximum) {
+			return common.NewMessage("Notification #{{index}} {{field}} exceeds the maximum length", map[string]any{"index": index, "field": field})
+		}
+	}
+	if strings.TrimSpace(translations["en"]) == "" {
+		return common.NewMessage("Notification #{{index}} requires an English {{field}}", map[string]any{"index": index, "field": field})
+	}
+	return nil
+}
+
+func FilterNotificationsForUser(notifications []Notification, userID int, userGroup string) []Notification {
+	matched := make([]Notification, 0, len(notifications))
+	for _, notification := range notifications {
+		if notification.Audience.AllUsers || slices.Contains(notification.Audience.UserIDs, userID) || slices.Contains(notification.Audience.Groups, userGroup) {
+			matched = append(matched, notification)
+		}
+	}
+	sort.SliceStable(matched, func(i, j int) bool {
+		first, _ := time.Parse(time.RFC3339, matched[i].PublishDate)
+		second, _ := time.Parse(time.RFC3339, matched[j].PublishDate)
+		return first.Before(second)
+	})
+	return matched
 }
 
 // itemMessages are the keys of the URL and content checks shared by the
@@ -95,6 +222,9 @@ func ValidateConsoleSettings(settingsStr string, settingType string) error {
 		return validateApiInfo(settingsStr)
 	case "Announcements":
 		return validateAnnouncements(settingsStr)
+	case "Notifications":
+		_, err := ParseNotifications(settingsStr)
+		return err
 	case "FAQ":
 		return validateFAQ(settingsStr)
 	case "UptimeKumaGroups":

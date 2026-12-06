@@ -2,14 +2,21 @@ package console_setting
 
 import "github.com/QuantumNous/new-api/setting/config"
 
+const (
+	NotificationsOption        = "console_setting.notifications"
+	NotificationsEnabledOption = "console_setting.notifications_enabled"
+)
+
 type ConsoleSetting struct {
 	ApiInfo              string `json:"api_info"`              // 控制台 API 信息 (JSON 数组字符串)
 	UptimeKumaGroups     string `json:"uptime_kuma_groups"`    // Uptime Kuma 分组配置 (JSON 数组字符串)
 	Announcements        string `json:"announcements"`         // 系统公告 (JSON 数组字符串)
+	Notifications        string `json:"notifications"`         // 定向通知 (JSON 数组字符串)
 	FAQ                  string `json:"faq"`                   // 常见问题 (JSON 数组字符串)
 	ApiInfoEnabled       bool   `json:"api_info_enabled"`      // 是否启用 API 信息面板
 	UptimeKumaEnabled    bool   `json:"uptime_kuma_enabled"`   // 是否启用 Uptime Kuma 面板
 	AnnouncementsEnabled bool   `json:"announcements_enabled"` // 是否启用系统公告面板
+	NotificationsEnabled bool   `json:"notifications_enabled"` // 是否启用定向通知
 	FAQEnabled           bool   `json:"faq_enabled"`           // 是否启用常见问答面板
 }
 
@@ -18,10 +25,12 @@ var defaultConsoleSetting = ConsoleSetting{
 	ApiInfo:              "",
 	UptimeKumaGroups:     "",
 	Announcements:        "",
+	Notifications:        "[]",
 	FAQ:                  "",
 	ApiInfoEnabled:       true,
 	UptimeKumaEnabled:    true,
 	AnnouncementsEnabled: true,
+	NotificationsEnabled: false,
 	FAQEnabled:           true,
 }
 
