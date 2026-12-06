@@ -325,6 +325,7 @@ func Register(c *gin.Context) {
 				UserId:           cleanUser.Id,
 				VerificationType: identityResult.Type,
 				NameMasked:       identityResult.NameMasked,
+				NameFingerprint:  identityResult.NameFingerprint,
 				IdNumberMasked:   identityResult.IdNumberMasked,
 				IdNumberHash:     &identityResult.IdNumberHash,
 				Provider:         identityResult.Provider,
@@ -333,6 +334,10 @@ func Register(c *gin.Context) {
 			})
 		})
 		if err != nil {
+			if errors.Is(err, model.ErrIdentityBindingConflict) {
+				writeRegisterIdentityVerificationError(c, service.ErrIdentityDuplicate)
+				return
+			}
 			if errors.Is(err, model.ErrEmailAlreadyTaken) {
 				common.ApiErrorT(c, "Email address is already in use")
 				return
@@ -1278,6 +1283,10 @@ func ManageUser(c *gin.Context) {
 		}
 	} else {
 		if err := user.Update(false); err != nil {
+			if errors.Is(err, model.ErrAccountRestrictionConflict) {
+				writeAccountRestrictionError(c, err)
+				return
+			}
 			common.ApiError(c, err)
 			return
 		}

@@ -25,7 +25,6 @@ func withBillTestDatabase(t *testing.T, run func(t *testing.T)) {
 	previousDB, previousLogDB := DB, LOG_DB
 	previousMainType, previousLogType := common.MainDatabaseType(), common.LogDatabaseType()
 	previousRedisEnabled := common.RedisEnabled
-	common.RedisEnabled = false
 
 	for _, dialect := range []struct {
 		name   string
@@ -66,19 +65,22 @@ func withBillTestDatabase(t *testing.T, run func(t *testing.T)) {
 			require.NoError(t, err)
 			DB, LOG_DB = db, db
 			common.SetDatabaseTypes(dialect.dbType, dialect.dbType)
-			require.NoError(t, PurgeSubscriptionPlanCache())
-			require.NoError(t, db.AutoMigrate(&User{}, &SubscriptionPlan{}, &UserSubscription{}, &TopUp{}, &SubscriptionOrder{}, &Redemption{}, &Team{}, &TeamPlan{}, &TeamQuotaPack{}, &TeamOrder{}, &Log{}))
+			common.RedisEnabled = false
+			initCol()
 
 			sqlDB, dbErr := db.DB()
 			require.NoError(t, dbErr)
 			t.Cleanup(func() {
 				DB, LOG_DB = previousDB, previousLogDB
 				common.SetDatabaseTypes(previousMainType, previousLogType)
+				initCol()
 				common.RedisEnabled = previousRedisEnabled
 				_ = PurgeSubscriptionPlanCache()
 				_ = sqlDB.Close()
 			})
 
+			require.NoError(t, PurgeSubscriptionPlanCache())
+			require.NoError(t, db.AutoMigrate(&User{}, &SubscriptionPlan{}, &UserSubscription{}, &TopUp{}, &SubscriptionOrder{}, &Redemption{}, &Team{}, &TeamPlan{}, &TeamQuotaPack{}, &TeamOrder{}, &Log{}))
 			run(t)
 		})
 	}

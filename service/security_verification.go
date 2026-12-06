@@ -16,36 +16,39 @@ import (
 )
 
 const (
-	VerificationMethodTwoFA              = "2fa"
-	VerificationMethodPasskey            = "passkey"
-	VerificationMethodPassword           = "password"
-	VerificationMethodOAuth              = "oauth"
-	VerificationMethodSession            = "session"
-	VerificationScopeChannelKeyRead      = "channel.key.read"
-	VerificationScopePasskeyRegister     = "passkey.register"
-	VerificationScopePasskeyDelete       = "passkey.delete"
-	VerificationScopeTwoFASetup          = "2fa.setup"
-	VerificationScopeTwoFADisable        = "2fa.disable"
-	VerificationScopeTwoFABackupCodes    = "2fa.backup_codes.regenerate"
-	VerificationScopeLogin               = "auth.login"
-	VerificationScopeAccessTokenGenerate = "access_token.generate"
-	VerificationScopeAccessTokenRevoke   = "access_token.revoke"
-	VerificationScopeAccessTokenUpdate   = "access_token.update"
-	VerificationScopeAccountBind         = "account.binding.bind"
-	VerificationScopeAccountUnbind       = "account.binding.unbind"
-	VerificationScopePasswordSet         = "account.password.set"
-	VerificationScopePasswordChange      = "account.password.change"
-	VerificationScopeAccountDelete       = "account.delete"
+	VerificationMethodTwoFA               = "2fa"
+	VerificationMethodPasskey             = "passkey"
+	VerificationMethodPassword            = "password"
+	VerificationMethodOAuth               = "oauth"
+	VerificationMethodSession             = "session"
+	VerificationScopeChannelKeyRead       = "channel.key.read"
+	VerificationScopePasskeyRegister      = "passkey.register"
+	VerificationScopePasskeyDelete        = "passkey.delete"
+	VerificationScopeTwoFASetup           = "2fa.setup"
+	VerificationScopeTwoFADisable         = "2fa.disable"
+	VerificationScopeTwoFABackupCodes     = "2fa.backup_codes.regenerate"
+	VerificationScopeLogin                = "auth.login"
+	VerificationScopeAccessTokenGenerate  = "access_token.generate"
+	VerificationScopeAccessTokenRevoke    = "access_token.revoke"
+	VerificationScopeAccessTokenUpdate    = "access_token.update"
+	VerificationScopeSubscriptionKeyRead  = "subscription_key.read"
+	VerificationScopeSubscriptionKeyReset = "subscription_key.reset"
+	VerificationScopeAccountBind          = "account.binding.bind"
+	VerificationScopeAccountUnbind        = "account.binding.unbind"
+	VerificationScopePasswordSet          = "account.password.set"
+	VerificationScopePasswordChange       = "account.password.change"
+	VerificationScopeAccountDelete        = "account.delete"
 	// Administrative step-up scopes bind the managed user into the proof so a
 	// proof issued for one account cannot be replayed against another.
-	VerificationScopeAdminUserCreate       = "admin.user.create"
-	VerificationScopeAdminUserUpdate       = "admin.user.update"
-	VerificationScopeAdminUserDelete       = "admin.user.delete"
-	VerificationScopeAdminUserManage       = "admin.user.manage"
-	VerificationScopeAdminUserPasskeyReset = "admin.user.passkey.reset"
-	VerificationScopeAdminUserTwoFADisable = "admin.user.2fa.disable"
-	VerificationScopeAdminUserBindingClear = "admin.user.binding.clear"
-	verificationScopeAdminUserPrefix       = "admin.user."
+	VerificationScopeAdminUserCreate         = "admin.user.create"
+	VerificationScopeAdminUserUpdate         = "admin.user.update"
+	VerificationScopeAdminUserDelete         = "admin.user.delete"
+	VerificationScopeAdminUserManage         = "admin.user.manage"
+	VerificationScopeAdminUserPasskeyReset   = "admin.user.passkey.reset"
+	VerificationScopeAdminUserTwoFADisable   = "admin.user.2fa.disable"
+	VerificationScopeAdminUserBindingClear   = "admin.user.binding.clear"
+	VerificationScopeAdminAccountRestriction = "admin.user.restriction"
+	verificationScopeAdminUserPrefix         = "admin.user."
 )
 
 // adminUserManageActions are the ManageUser actions that change a user's
@@ -91,6 +94,12 @@ type AdminUserManageContext struct {
 	Action string `json:"action"`
 }
 
+type AdminAccountRestrictionContext struct {
+	UserID    int    `json:"user_id"`
+	Action    string `json:"action"`
+	Reference string `json:"reference"`
+}
+
 // AdminUserBindingContext names exactly one binding: a built-in binding type
 // or a custom OAuth provider ID.
 type AdminUserBindingContext struct {
@@ -108,6 +117,10 @@ type AdminUserCreateContext struct {
 type AccessTokenGenerateContext struct {
 	Scopes    []string `json:"scopes"`
 	ExpiresAt int64    `json:"expires_at"`
+}
+
+type SubscriptionKeyContext struct {
+	SubscriptionID int `json:"subscription_id"`
 }
 
 // AccessTokenUpdateContext binds a grant change to one token and the exact new
@@ -210,6 +223,14 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 			return VerificationBinding{}, ErrVerificationContextInvalid
 		}
 		normalized = context
+	case VerificationScopeAdminAccountRestriction:
+		var context AdminAccountRestrictionContext
+		if len(fields) != 3 || common.Unmarshal(operation.Context, &context) != nil || context.UserID < 0 ||
+			len(context.Reference) > 64 || !slices.Contains([]string{"ban", "unban", "require_identity", "cancel_identity", "reset_identity", "approve_appeal", "reject_appeal"}, context.Action) ||
+			(context.UserID == 0 && context.Action != "require_identity") {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		normalized = context
 	case VerificationScopeAdminUserBindingClear:
 		var context AdminUserBindingContext
 		if len(fields) != 2 || common.Unmarshal(operation.Context, &context) != nil || context.UserID <= 0 || context.ProviderID < 0 {
@@ -223,6 +244,12 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 	case VerificationScopeAdminUserCreate:
 		var context AdminUserCreateContext
 		if len(fields) != 1 || common.Unmarshal(fields["role"], &context.Role) != nil || context.Role < common.RoleAdminUser || !common.IsValidateRole(context.Role) {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		normalized = context
+	case VerificationScopeSubscriptionKeyRead, VerificationScopeSubscriptionKeyReset:
+		var context SubscriptionKeyContext
+		if len(fields) != 1 || common.Unmarshal(fields["subscription_id"], &context.SubscriptionID) != nil || context.SubscriptionID <= 0 {
 			return VerificationBinding{}, ErrVerificationContextInvalid
 		}
 		normalized = context
@@ -326,11 +353,12 @@ func securityVerificationPolicy(scope string, state model.UserVerificationState)
 		}
 	case VerificationScopePasskeyRegister, VerificationScopeTwoFASetup,
 		VerificationScopeAccessTokenGenerate, VerificationScopeAccessTokenUpdate, VerificationScopeAccessTokenRevoke,
+		VerificationScopeSubscriptionKeyRead, VerificationScopeSubscriptionKeyReset,
 		VerificationScopeAccountBind, VerificationScopeAccountUnbind,
 		VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete,
 		VerificationScopeAdminUserCreate, VerificationScopeAdminUserUpdate, VerificationScopeAdminUserDelete,
 		VerificationScopeAdminUserManage, VerificationScopeAdminUserPasskeyReset,
-		VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear:
+		VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear, VerificationScopeAdminAccountRestriction:
 		if scope == VerificationScopeAccountDelete && state.Role == common.RoleRootUser {
 			return nil, ErrVerificationForbidden
 		}
@@ -393,9 +421,10 @@ func GetVerificationRequirements(identity AuthIdentity, scope string) (*Verifica
 		if methods[i].Method == VerificationMethodPassword && !common.PasswordLoginEnabled {
 			switch scope {
 			case VerificationScopeAccountBind, VerificationScopeAccountUnbind, VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete,
+				VerificationScopeSubscriptionKeyRead, VerificationScopeSubscriptionKeyReset,
 				VerificationScopeAdminUserCreate, VerificationScopeAdminUserUpdate, VerificationScopeAdminUserDelete,
 				VerificationScopeAdminUserManage, VerificationScopeAdminUserPasskeyReset,
-				VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear:
+				VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear, VerificationScopeAdminAccountRestriction:
 				methods[i].Available, methods[i].Reason = false, "Password authentication is disabled."
 			}
 		}

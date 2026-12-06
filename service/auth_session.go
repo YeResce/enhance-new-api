@@ -61,7 +61,8 @@ func CreateLoginSessionAtAuthVersion(userID int, expectedAuthVersion int64, logi
 }
 
 func createLoginSession(userID int, expectedAuthVersion int64, loginMethod, ip, userAgent string) (*AuthBundle, error) {
-	user, err := model.GetUserCache(userID)
+	var user model.User
+	err := model.DB.Select("id", "auth_version", "status", "account_access_version").First(&user, userID).Error
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +91,7 @@ func createLoginSession(userID int, expectedAuthVersion int64, loginMethod, ip, 
 	if err != nil {
 		return nil, err
 	}
+	session.AccountAccessVersion = user.AccountAccessVersion
 	if err := model.CreateUserSession(session); err != nil {
 		return nil, err
 	}
@@ -128,6 +130,32 @@ func newLoginSession(userID int, authVersion int64, loginMethod, ip, userAgent s
 }
 
 func ValidateLoginSession(identity AuthIdentity) (*model.UserSession, *model.UserBase, error) {
+	session, user, access, err := ValidateDashboardSession(identity)
+	if err != nil {
+		return nil, nil, err
+	}
+	if access.AccountRestricted() {
+		return nil, nil, model.ErrAccountRestrictionConflict
+	}
+	return session, user, nil
+}
+
+func ValidateDashboardSession(identity AuthIdentity) (*model.UserSession, *model.UserBase, model.User, error) {
+	session, user, err := validateLoginSession(identity)
+	if err != nil {
+		return nil, nil, model.User{}, err
+	}
+	access, err := model.ReadAccountAccess(identity.UserID)
+	if err != nil {
+		return nil, nil, model.User{}, err
+	}
+	if access.Status != common.UserStatusEnabled || access.AccountAccessVersion != session.AccountAccessVersion {
+		return nil, nil, model.User{}, ErrLoginSessionRevoked
+	}
+	return session, user, access, nil
+}
+
+func validateLoginSession(identity AuthIdentity) (*model.UserSession, *model.UserBase, error) {
 	session, err := model.GetUserSessionCached(identity.SessionID)
 	if err != nil {
 		if errors.Is(err, model.ErrUserSessionInactive) {
@@ -153,6 +181,13 @@ func ValidateLoginSession(identity AuthIdentity) (*model.UserSession, *model.Use
 // proof is still live: a browser session or a scoped access token.
 func ValidateStepUpIdentity(identity AuthIdentity) error {
 	if _, ok := model.ParseAccessTokenSessionID(identity.SessionID); ok {
+		access, err := model.ReadAccountAccess(identity.UserID)
+		if err != nil {
+			return err
+		}
+		if !access.AccountAccessAllowed() {
+			return model.ErrAccountRestrictionConflict
+		}
 		return model.ValidateAccessTokenIdentity(identity)
 	}
 	_, _, err := ValidateLoginSession(identity)
@@ -252,6 +287,13 @@ func RefreshLoginSession(rawRefreshToken, expectedSID, ip, userAgent string) (*A
 	userCache, err := model.GetUserCache(session.UserID)
 	if err != nil {
 		return nil, nil, err
+	}
+	access, err := model.ReadAccountAccess(session.UserID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if access.Status != common.UserStatusEnabled || access.AccountAccessVersion != session.AccountAccessVersion {
+		return nil, nil, ErrLoginSessionRevoked
 	}
 	currentUser, err := model.GetSelfUserById(session.UserID)
 	if err != nil {

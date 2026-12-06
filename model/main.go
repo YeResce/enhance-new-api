@@ -348,6 +348,9 @@ func migrateDB() error {
 		&RegistrationAbuseBlock{},
 		&RegistrationMailboxLock{},
 		&IdentityVerification{},
+		&IdentityBinding{},
+		&IdentityBindingKey{},
+		&IdentityVerificationRequest{},
 		&UserSession{},
 		&AuthFlow{},
 		&ExternalIdentityClaim{},
@@ -372,6 +375,10 @@ func migrateDB() error {
 		&SubscriptionOrder{},
 		&UserSubscription{},
 		&SubscriptionPreConsumeRecord{},
+		&SubscriptionAPIKey{},
+		&SubscriptionSuspendedToken{},
+		&SubscriptionQuotaPeriod{},
+		&SubscriptionQuotaCharge{},
 		&CustomOAuthProvider{},
 		&UserOAuthBinding{},
 		&PerfMetric{},
@@ -398,6 +405,12 @@ func migrateDB() error {
 		return err
 	}
 	if err := MigrateSupportTickets(DB); err != nil {
+		return err
+	}
+	if err := MigrateIdentityBindings(DB); err != nil {
+		return err
+	}
+	if err := initializeIndependentBillingOption(DB); err != nil {
 		return err
 	}
 	if err := InitializeUserAuthVersions(); err != nil {

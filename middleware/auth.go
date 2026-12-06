@@ -30,7 +30,33 @@ const (
 	accessTokenLookupContextKey   = "access_token_lookup"
 	accessTokenIdentityContextKey = "access_token_identity"
 	accessTokenSessionRequiredMsg = "a dashboard login session is required"
+	accountAccessContextKey       = "account_access"
+	AccountRestrictionRoute       = "/api/user/self/account-restrictions"
 )
+
+func AccountAccess(c *gin.Context) model.User {
+	value, _ := c.Get(accountAccessContextKey)
+	access, _ := value.(model.User)
+	return access
+}
+
+func accountRecoveryRoute(c *gin.Context) bool {
+	access := AccountAccess(c)
+	switch c.FullPath() {
+	case AccountRestrictionRoute:
+		return true
+	case "/api/notifications":
+		return true
+	case "/api/user/identity-verification":
+		return access.RequireIdentityID != 0
+	case AccountRestrictionRoute + "/appeal",
+		AccountRestrictionRoute + "/appeal/:id",
+		AccountRestrictionRoute + "/appeal/:id/replies":
+		return access.ActiveBanID != 0
+	default:
+		return false
+	}
+}
 
 type dashboardCredentialKind int
 
@@ -110,6 +136,10 @@ func TryUserAuth() func(c *gin.Context) {
 		}
 		if err != nil {
 			writeDashboardAuthError(c, err)
+			return
+		}
+		if AccountAccess(c).AccountRestricted() {
+			writeDashboardAuthError(c, model.ErrAccountRestrictionConflict)
 			return
 		}
 		// Optional authentication never elevates a token beyond its grant: a
@@ -214,9 +244,13 @@ func classifyDashboardCredential(c *gin.Context) (*model.UserBase, service.AuthI
 		if err != nil {
 			return nil, service.AuthIdentity{}, dashboardCredentialInternal, err
 		}
-		_, user, err := service.ValidateLoginSession(identity)
+		_, user, access, err := service.ValidateDashboardSession(identity)
 		if err != nil {
 			return nil, service.AuthIdentity{}, dashboardCredentialInternal, err
+		}
+		c.Set(accountAccessContextKey, access)
+		if access.AccountRestricted() && !accountRecoveryRoute(c) {
+			return nil, service.AuthIdentity{}, dashboardCredentialInternal, model.ErrAccountRestrictionConflict
 		}
 		return user, identity, dashboardCredentialInternal, nil
 	}
@@ -233,7 +267,16 @@ func classifyDashboardCredential(c *gin.Context) (*model.UserBase, service.AuthI
 	if lookup.user == nil {
 		return nil, service.AuthIdentity{}, dashboardCredentialUnmatched, nil
 	}
-	return lookup.user, service.AuthIdentity{UserID: lookup.user.Id, UserAuthVersion: lookup.user.AuthVersion}, dashboardCredentialPAT, nil
+	access, err := model.ReadAccountAccess(lookup.user.Id)
+	if err != nil {
+		return nil, service.AuthIdentity{}, dashboardCredentialPAT, err
+	}
+	if access.AccountRestricted() {
+		return nil, service.AuthIdentity{}, dashboardCredentialPAT, model.ErrAccountRestrictionConflict
+	}
+	user := *lookup.user
+	user.Status = access.Status
+	return &user, service.AuthIdentity{UserID: user.Id, UserAuthVersion: user.AuthVersion}, dashboardCredentialPAT, nil
 }
 
 // accessTokenLookup is the per-request result of resolving an opaque dashboard
@@ -385,6 +428,10 @@ func abortWithWebMessage(c *gin.Context, status int, code string, message *commo
 }
 
 func writeDashboardAuthError(c *gin.Context, err error) {
+	if errors.Is(err, model.ErrAccountRestrictionConflict) {
+		abortWithWebMessage(c, http.StatusForbidden, "AUTH_ACCOUNT_RESTRICTED", common.NewMessage("Your account is restricted"))
+		return
+	}
 	if errors.Is(err, model.ErrAccessTokenExpired) {
 		abortWithWebMessage(c, http.StatusUnauthorized, "ACCESS_TOKEN_EXPIRED", common.NewMessage("Unauthorized, the access token has expired"))
 		return
@@ -507,7 +554,7 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 			}
 		}
 
-		userCache, err := model.GetUserCache(token.UserId)
+		access, err := model.ReadAccountAccess(token.UserId)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// A self-deleted account keeps its API keys; they must read as invalid.
 			common.ApiErrorStatus(c, http.StatusUnauthorized, errors.New(common.TranslateMessage(c, i18n.MsgTokenInvalid)))
@@ -520,8 +567,13 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 			c.Abort()
 			return
 		}
-		if userCache.Status != common.UserStatusEnabled {
+		if !access.AccountAccessAllowed() {
 			common.ApiErrorStatus(c, http.StatusForbidden, errors.New(common.TranslateMessage(c, i18n.MsgAuthUserBanned)))
+			c.Abort()
+			return
+		}
+		if access.IndependentBillingActive && token.SubscriptionId == 0 && token.TeamId == 0 {
+			common.ApiErrorStatus(c, http.StatusUnauthorized, errors.New(common.TranslateMessage(c, i18n.MsgTokenStatusUnavailable)))
 			c.Abort()
 			return
 		}
@@ -541,6 +593,10 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 		c.Set("id", token.UserId)
 		c.Set("token_id", token.Id)
 		c.Set("token_key", token.Key)
+		c.Set("bound_subscription_id", token.SubscriptionId)
+		if token.SubscriptionId != 0 {
+			c.Set("subscription_token", token)
+		}
 		c.Next()
 	}
 }
@@ -636,9 +692,13 @@ func TokenAuth() func(c *gin.Context) {
 				common.TranslateMessage(c, i18n.MsgDatabaseError))
 			return
 		}
-		userEnabled := userCache.Status == common.UserStatusEnabled
-		if !userEnabled {
+		access, err := model.ReadAccountAccess(token.UserId)
+		if err != nil || !access.AccountAccessAllowed() {
 			abortWithOpenAiMessage(c, http.StatusForbidden, common.TranslateMessage(c, i18n.MsgAuthUserBanned))
+			return
+		}
+		if access.IndependentBillingActive && token.SubscriptionId == 0 && token.TeamId == 0 {
+			abortWithOpenAiMessage(c, http.StatusUnauthorized, common.TranslateMessage(c, i18n.MsgTokenInvalid))
 			return
 		}
 		if service.IdentityVerificationRequired(userCache, operation_setting.IdentityActionAPICall) {
@@ -784,6 +844,14 @@ func SetupContextForToken(c *gin.Context, token *model.Token, parts ...string) e
 	c.Set("token_key", token.Key)
 	c.Set("token_name", token.Name)
 	c.Set("token_unlimited_quota", token.UnlimitedQuota)
+	if token.SubscriptionId != 0 {
+		c.Set("bound_subscription_id", token.SubscriptionId)
+		c.Set("subscription_token", token)
+		if len(parts) > 1 {
+			abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgAuthChannelSelectForbidden))
+			return errors.New("subscription API keys cannot specify a channel")
+		}
+	}
 	if !token.UnlimitedQuota {
 		c.Set("token_quota", token.RemainQuota)
 	}

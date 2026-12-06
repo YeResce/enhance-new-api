@@ -6,10 +6,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -293,6 +295,198 @@ func TestAdminUserProofIsBoundToTargetAndActionAndConsumedOnce(t *testing.T) {
 	assert.Equal(t, "SECURITY_PROOF_CONSUMED", result.Code)
 }
 
+func TestRequirePersonalIdentityExplainsConfigurationErrors(t *testing.T) {
+	_, identity, target := setupAdminUserTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.IdentityBinding{}, &model.IdentityBindingKey{}, &model.IdentityVerificationRequest{}))
+	settings := operation_setting.GetIdentityVerificationSetting()
+	original := *settings
+	t.Cleanup(func() { *settings = original })
+	const secret = "test-identity-key"
+	digest := common.GenerateHMACWithKey([]byte(secret), "identity-binding-key-confirmation")
+	require.NoError(t, model.ConfirmIdentityBindingKey(digest, false))
+
+	for _, test := range []struct {
+		name, endpoint, secret, message string
+		enabled                         bool
+	}{
+		{name: "disabled", message: "Enable personal real-name verification in the security settings"},
+		{name: "missing endpoint", enabled: true, message: "Configure the personal verification endpoint in the security settings"},
+		{name: "missing key", enabled: true, endpoint: "https://identity.example.test", message: "Set IDENTITY_VERIFICATION_SECRET on the server before requiring real-name verification"},
+		{name: "wrong key", enabled: true, endpoint: "https://identity.example.test", secret: "different-test-key", message: "The real-name verification key does not match the database or has not been confirmed for existing records"},
+		{name: "configured", enabled: true, endpoint: "https://identity.example.test", secret: secret},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			settings.Enabled, settings.PersonalEnabled, settings.Endpoint = test.enabled, true, test.endpoint
+			t.Setenv("IDENTITY_VERIFICATION_SECRET", test.secret)
+			const submission = "0ebd7ecb-22cb-4d3e-9927-d2fa10839b62"
+			var proof string
+			if test.message == "" {
+				proof = issueSecurityEnrollmentProof(t, identity, service.VerificationOperation{
+					Scope:   service.VerificationScopeAdminAccountRestriction,
+					Context: []byte(fmt.Sprintf(`{"user_id":%d,"action":"require_identity","reference":"%s"}`, target.Id, submission)),
+				}, service.VerificationMethodPassword)
+			}
+			response := adminUserRequest(http.MethodPost, "/api/user/:id/identity-requirement",
+				fmt.Sprintf(`{"submission":"%s"}`, submission), proof, identity, common.RoleRootUser,
+				gin.Params{{Key: "id", Value: fmt.Sprint(target.Id)}}, RequirePersonalIdentity)
+			var result struct {
+				Success    bool   `json:"success"`
+				MessageKey string `json:"message_key"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+			assert.Equal(t, test.message == "", result.Success)
+			assert.Equal(t, test.message, result.MessageKey)
+			access, err := model.ReadAccountAccess(target.Id)
+			require.NoError(t, err)
+			if test.message == "" {
+				assert.Positive(t, access.RequireIdentityID)
+			} else {
+				assert.Zero(t, access.RequireIdentityID)
+			}
+		})
+	}
+}
+
+func TestCancelPersonalIdentityRequirementRequiresRequestBoundProof(t *testing.T) {
+	operator, identity, target := setupAdminUserTest(t)
+	t.Setenv("IDENTITY_VERIFICATION_SECRET", "")
+	require.NoError(t, model.DB.AutoMigrate(&model.IdentityBinding{}, &model.IdentityVerificationRequest{}))
+	request, err := model.RequirePersonalIdentity(operator.Id, common.RoleRootUser, target.Id, "cancel-pending-request")
+	require.NoError(t, err)
+	operation := service.VerificationOperation{
+		Scope:   service.VerificationScopeAdminAccountRestriction,
+		Context: []byte(fmt.Sprintf(`{"user_id":%d,"action":"cancel_identity","reference":"%d"}`, target.Id, request.ID)),
+	}
+	expired := issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+	require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("purpose = ?", model.AuthFlowPurposeSecurityProof).Update("expires_at", time.Now().Add(-time.Minute)).Error)
+	proof := issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+	for _, test := range []struct {
+		name, token, code string
+		requestID         int64
+		status            int
+	}{
+		{"missing proof", "", "SECURITY_PROOF_REQUIRED", request.ID, http.StatusForbidden},
+		{"expired proof", expired, "SECURITY_PROOF_EXPIRED", request.ID, http.StatusForbidden},
+		{"different request", proof, "SECURITY_PROOF_CONTEXT_MISMATCH", request.ID + 1, http.StatusForbidden},
+		{"cancel pending request", proof, "", request.ID, http.StatusOK},
+		{"replayed proof", proof, "SECURITY_PROOF_CONSUMED", request.ID, http.StatusForbidden},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := adminUserRequest(http.MethodDelete, "/api/user/:id/identity-requirement",
+				fmt.Sprintf(`{"request_id":%d}`, test.requestID), test.token, identity, common.RoleRootUser,
+				gin.Params{{Key: "id", Value: fmt.Sprint(target.Id)}}, CancelPersonalIdentityRequirement)
+			var result securityEnrollmentResponse
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+			assert.Equal(t, test.status, response.Code)
+			assert.Equal(t, test.code == "", result.Success)
+			assert.Equal(t, test.code, result.Code)
+		})
+	}
+	access, err := model.ReadAccountAccess(target.Id)
+	require.NoError(t, err)
+	assert.True(t, access.AccountAccessAllowed())
+}
+
+func TestAppealDecisionRequiresFreshSingleUseAdminProof(t *testing.T) {
+	_, identity, target := setupAdminUserTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.AccountBan{}))
+	require.NoError(t, model.MigrateSupportTickets(model.DB))
+	ban, err := model.BanAccount(target.Id, common.RoleRootUser, "Repeated violations")
+	require.NoError(t, err)
+	access, err := model.ReadAccountAccess(target.Id)
+	require.NoError(t, err)
+	ticketID, err := model.CreateAccountAppeal(target.Id, target.Role, ban.ID, access.AccountAccessVersion, "Appeal", "Please review the restriction.")
+	require.NoError(t, err)
+
+	operation := service.VerificationOperation{
+		Scope:   service.VerificationScopeAdminAccountRestriction,
+		Context: []byte(fmt.Sprintf(`{"user_id":%d,"action":"approve_appeal","reference":"%d"}`, target.Id, ticketID)),
+	}
+	params := gin.Params{{Key: "id", Value: fmt.Sprint(ticketID)}}
+	submit := func(token, decision string) (int, securityEnrollmentResponse) {
+		t.Helper()
+		response := adminUserRequest(http.MethodPost, "/api/admin/tickets/:id/appeal-decision",
+			fmt.Sprintf(`{"decision":"%s","note":"Review complete"}`, decision), token, identity, common.RoleRootUser, params, DecideAccountAppeal)
+		var result securityEnrollmentResponse
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+		return response.Code, result
+	}
+	expired := issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+	require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("purpose = ?", model.AuthFlowPurposeSecurityProof).Update("expires_at", time.Now().Add(-time.Minute)).Error)
+	_, result := submit(expired, "approved")
+	require.False(t, result.Success)
+	proof := issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+	status, result := submit(proof, "rejected")
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Equal(t, "SECURITY_PROOF_CONTEXT_MISMATCH", result.Code)
+	access, err = model.ReadAccountAccess(target.Id)
+	require.NoError(t, err)
+	require.Equal(t, ban.ID, access.ActiveBanID)
+
+	_, result = submit(proof, "approved")
+	require.True(t, result.Success)
+	access, err = model.ReadAccountAccess(target.Id)
+	require.NoError(t, err)
+	assert.Zero(t, access.ActiveBanID)
+	status, result = submit(proof, "approved")
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Equal(t, "SECURITY_PROOF_CONSUMED", result.Code)
+}
+
+func TestSubscriptionKeyProofIsBoundToSubscriptionAndOperation(t *testing.T) {
+	t.Setenv("CRYPTO_SECRET", "subscription-key-test-secret")
+	user, identity := setupSecurityEnrollmentTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}, &model.Token{}, &model.UserSubscription{},
+		&model.SubscriptionAPIKey{}, &model.SubscriptionSuspendedToken{}))
+	require.NoError(t, model.DB.Create(&model.Option{Key: model.IndependentBillingOption, Value: "false"}).Error)
+	require.NoError(t, model.SetIndependentBillingEnabled(true))
+	sub := model.UserSubscription{UserId: user.Id, Status: "active", EndTime: common.GetTimestamp() + 3600}
+	require.NoError(t, model.DB.Create(&sub).Error)
+	preview := []model.SubscriptionTokenPreview{}
+	_, err := model.SetSubscriptionBillingPreference(user.Id, model.IndependentBillingPreference, &preview)
+	require.NoError(t, err)
+	key, err := model.ManageSubscriptionAPIKey(user.Id, sub.Id, false)
+	require.NoError(t, err)
+	operation := service.VerificationOperation{Scope: service.VerificationScopeSubscriptionKeyRead,
+		Context: []byte(fmt.Sprintf(`{"subscription_id":%d}`, sub.Id))}
+	proof := issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+
+	for _, test := range []struct {
+		name, proof, code string
+		id                int
+		reset             bool
+	}{
+		{"missing proof", "", "SECURITY_PROOF_REQUIRED", sub.Id, false},
+		{"other subscription", proof, "SECURITY_PROOF_CONTEXT_MISMATCH", sub.Id + 1, false},
+		{"other operation", proof, "SECURITY_PROOF_SCOPE_MISMATCH", sub.Id, true},
+		{"copy", proof, "", sub.Id, false},
+		{"replayed proof", proof, "SECURITY_PROOF_CONSUMED", sub.Id, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := fmt.Sprintf("/api/subscription/self/%d/key", test.id)
+			response := adminUserRequest(http.MethodPost, path, "", test.proof, identity, common.RoleCommonUser,
+				gin.Params{{Key: "id", Value: fmt.Sprint(test.id)}}, ManageSubscriptionKey(test.reset))
+			var result securityEnrollmentResponse
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+			assert.Contains(t, response.Header().Get("Cache-Control"), "no-store")
+			if test.code == "" {
+				assert.True(t, result.Success, response.Body.String())
+				assert.Contains(t, response.Body.String(), key)
+				return
+			}
+			assert.Equal(t, http.StatusForbidden, response.Code)
+			assert.Equal(t, test.code, result.Code)
+			assert.NotContains(t, response.Body.String(), key)
+		})
+	}
+	var audit model.AuditLog
+	require.NoError(t, model.LOG_DB.Where("action = ?", service.VerificationScopeSubscriptionKeyRead).Last(&audit).Error)
+	encoded, err := common.Marshal(audit)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), key)
+	assert.NotContains(t, string(encoded), proof)
+}
+
 func TestAdminUserBindingProofDistinguishesBuiltInAndCustomBindings(t *testing.T) {
 	_, identity, target := setupAdminUserTest(t)
 	require.NoError(t, model.DB.Create(&model.UserOAuthBinding{UserId: target.Id, ProviderId: 7, ProviderUserId: "provider-user"}).Error)
@@ -353,7 +547,7 @@ func TestAdminUserVerificationPolicy(t *testing.T) {
 	})
 	t.Run("a user:write token completes the deletion on its own proof", func(t *testing.T) {
 		operator, _, target := setupAdminUserTest(t)
-		require.NoError(t, model.DB.AutoMigrate(&model.ExternalIdentityClaim{}, &model.Token{}))
+		require.NoError(t, model.DB.AutoMigrate(&model.ExternalIdentityClaim{}, &model.Token{}, &model.IdentityVerification{}, &model.IdentityBinding{}))
 		raw, _ := createScopedAccessToken(t, operator.Id, 0, "user:write")
 		router := newAccessTokenTestRouter()
 		response := accessTokenRequest(router, http.MethodPost, "/api/verify", raw, "", fmt.Sprintf(`{"scope":"admin.user.delete","method":"password","password":"enrollment-password","context":{"user_id":%d}}`, target.Id))

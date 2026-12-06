@@ -294,6 +294,7 @@ type UserSubscription struct {
 
 	LastResetTime int64 `json:"last_reset_time" gorm:"type:bigint;default:0"`
 	NextResetTime int64 `json:"next_reset_time" gorm:"type:bigint;default:0;index"`
+	QuotaPeriod   int64 `json:"-" gorm:"type:bigint;not null;default:0"`
 
 	UpgradeGroup  string `json:"upgrade_group" gorm:"type:varchar(64);default:''"`
 	PrevUserGroup string `json:"prev_user_group" gorm:"type:varchar(64);default:''"`
@@ -519,6 +520,10 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 	if userId <= 0 {
 		return nil, errors.New("invalid user id")
 	}
+	user, err := lockIndependentBillingUser(tx, userId)
+	if err != nil {
+		return nil, err
+	}
 	if plan.MaxPurchasePerUser > 0 {
 		var count int64
 		if err := tx.Model(&UserSubscription{}).
@@ -581,6 +586,11 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 	}
 	if err := tx.Create(sub).Error; err != nil {
 		return nil, err
+	}
+	if user.IndependentBillingActive {
+		if err := ensureSubscriptionAPIKey(tx, sub.Id); err != nil {
+			return nil, err
+		}
 	}
 	return sub, nil
 }
@@ -969,6 +979,9 @@ func resetUserSubscriptionTx(tx *gorm.DB, sub *UserSubscription, plan *Subscript
 	if tx == nil || sub == nil || plan == nil {
 		return errors.New("invalid reset args")
 	}
+	if err := archiveSubscriptionQuotaPeriod(tx, sub); err != nil {
+		return err
+	}
 	sub.AmountUsed = 0
 	if advanceResetTime {
 		nextReset := calcNextResetTime(time.Unix(now, 0), plan, sub.EndTime)
@@ -1243,6 +1256,9 @@ func maybeResetUserSubscriptionWithPlanTx(tx *gorm.DB, sub *UserSubscription, pl
 			return tx.Save(sub).Error
 		}
 		return nil
+	}
+	if err := archiveSubscriptionQuotaPeriod(tx, sub); err != nil {
+		return err
 	}
 	sub.AmountUsed = 0
 	sub.LastResetTime = base.Unix()

@@ -34,7 +34,7 @@ func setupDashboardAuthMiddlewareTest(t *testing.T) {
 	previousSecret := common.SessionSecret
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.AuditLog{}, &model.UserAccessToken{}, &model.Option{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.AuditLog{}, &model.UserAccessToken{}, &model.Option{}, &model.IdentityVerification{}, &model.IdentityBinding{}))
 	model.DB = db
 	model.LOG_DB = db
 	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
@@ -226,13 +226,19 @@ func TestDashboardAuthRejectsRedisRoleTampering(t *testing.T) {
 						tx.AddError(errors.New("forced user database read failure"))
 					}
 				}))
-				t.Cleanup(func() { model.DB.Callback().Query().Remove(callbackName) })
+				// Account restrictions are read from the primary database on
+				// every request so a restriction applies immediately; a read
+				// failure must fail closed instead of trusting the cache.
 				response := middlewareBearerRequest(router, "/api/user/self", bundle.AccessToken)
-				assert.Equal(t, http.StatusOK, response.Code, "a valid cache hit must not query the user table")
-				require.NoError(t, redisClient.HSet(t.Context(), fmt.Sprintf("user:%d", user.Id), "CacheMAC", "tampered", "Role", common.RoleRootUser).Err())
-				response = middlewareBearerRequest(router, "/api/perf-metrics", bundle.AccessToken)
 				assert.Equal(t, http.StatusInternalServerError, response.Code, response.Body.String())
 				assert.Contains(t, response.Body.String(), "AUTH_INTERNAL_ERROR")
+				model.DB.Callback().Query().Remove(callbackName)
+				response = middlewareBearerRequest(router, "/api/user/self", bundle.AccessToken)
+				assert.Equal(t, http.StatusOK, response.Code, "a valid cache hit must still authenticate")
+				require.NoError(t, redisClient.HSet(t.Context(), fmt.Sprintf("user:%d", user.Id), "CacheMAC", "tampered", "Role", common.RoleRootUser).Err())
+				response = middlewareBearerRequest(router, "/api/perf-metrics", bundle.AccessToken)
+				assert.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+				assert.Contains(t, response.Body.String(), "AUTH_INSUFFICIENT_PRIVILEGE")
 			}
 		})
 	}
@@ -436,6 +442,76 @@ func middlewareBearerRequest(router *gin.Engine, path, token string) *httptest.R
 	return response
 }
 
+func TestAccountRestrictionsInvalidateSessionsAndSuspendKeys(t *testing.T) {
+	setupDashboardAuthMiddlewareTest(t)
+	require.NoError(t, i18n.Init())
+	require.NoError(t, model.DB.AutoMigrate(&model.Token{}, &model.AccountBan{}, &model.IdentityBinding{}, &model.IdentityVerificationRequest{}))
+	t.Setenv("LOG_SQL_DSN", "")
+	require.NoError(t, model.InitLogDB())
+	user := createMiddlewarePATUser(t, "restricted-owner", "restricted-owner-pat")
+	pat, _ := createMiddlewareScopedToken(t, user.Id, time.Now().Add(time.Hour).Unix(), "profile:read")
+	legacyKey := "restrictedkey0123456789abcdefghijklmnopqrstuvwx"
+	require.NoError(t, model.DB.Create(&model.Token{
+		UserId: user.Id, Key: legacyKey, Name: "owner key", Status: common.TokenStatusEnabled,
+		ExpiredTime: -1, UnlimitedQuota: true,
+	}).Error)
+	original, err := service.CreateLoginSession(user.Id, "password", "", "")
+	require.NoError(t, err)
+	router := gin.New()
+	for _, path := range []string{AccountRestrictionRoute, "/api/notifications", "/api/user/identity-verification", AccountRestrictionRoute + "/appeal/:id", "/api/models"} {
+		router.GET(path, UserAuth(), func(c *gin.Context) { c.Status(http.StatusOK) })
+	}
+	router.GET("/v1/models", TokenAuth(), func(c *gin.Context) { c.Status(http.StatusOK) })
+	router.GET("/api/usage/token", TokenAuthReadOnly(), func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	ban, err := model.BanAccount(user.Id, common.RoleAdminUser, "Policy violation")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusUnauthorized, middlewareBearerRequest(router, AccountRestrictionRoute, original.AccessToken).Code)
+	_, _, err = service.RefreshLoginSession(original.RefreshToken, original.Session.SID, "", "")
+	require.ErrorIs(t, err, service.ErrLoginSessionRevoked)
+	restricted, err := service.CreateLoginSession(user.Id, "password", "", "")
+	require.NoError(t, err)
+	for _, test := range []struct {
+		path string
+		want int
+	}{
+		{AccountRestrictionRoute, http.StatusOK},
+		{"/api/notifications", http.StatusOK},
+		{AccountRestrictionRoute + "/appeal/1", http.StatusOK},
+		{"/api/user/identity-verification", http.StatusForbidden},
+		{"/api/models", http.StatusForbidden},
+	} {
+		assert.Equal(t, test.want, middlewareBearerRequest(router, test.path, restricted.AccessToken).Code, test.path)
+	}
+	assert.Equal(t, http.StatusForbidden, middlewareBearerRequest(router, "/api/models", pat).Code)
+	for _, path := range []string{"/v1/models", "/api/usage/token"} {
+		assert.Equal(t, http.StatusForbidden, middlewareBearerRequest(router, path, "sk-"+legacyKey).Code, path)
+	}
+	refreshed, _, err := service.RefreshLoginSession(restricted.RefreshToken, restricted.Session.SID, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, middlewareBearerRequest(router, "/api/models", refreshed.AccessToken).Code)
+	require.NoError(t, model.ReleaseAccountBan(user.Id, common.RoleAdminUser, ban.ID))
+	assert.Equal(t, http.StatusUnauthorized, middlewareBearerRequest(router, "/api/models", refreshed.AccessToken).Code)
+	_, _, err = service.RefreshLoginSession(refreshed.RefreshToken, restricted.Session.SID, "", "")
+	require.ErrorIs(t, err, service.ErrLoginSessionRevoked)
+	assert.Equal(t, http.StatusOK, middlewareBearerRequest(router, "/api/models", pat).Code)
+	for _, path := range []string{"/v1/models", "/api/usage/token"} {
+		assert.Equal(t, http.StatusOK, middlewareBearerRequest(router, path, "sk-"+legacyKey).Code, path)
+	}
+
+	requirement, err := model.RequirePersonalIdentity(1, common.RoleAdminUser, user.Id, "cancel-session-test")
+	require.NoError(t, err)
+	verificationSession, err := service.CreateLoginSession(user.Id, "password", "", "")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, middlewareBearerRequest(router, AccountRestrictionRoute, verificationSession.AccessToken).Code)
+	assert.Equal(t, http.StatusForbidden, middlewareBearerRequest(router, "/api/models", pat).Code)
+	require.NoError(t, model.CancelPersonalIdentityRequirement(user.Id, common.RoleAdminUser, requirement.ID))
+	assert.Equal(t, http.StatusUnauthorized, middlewareBearerRequest(router, "/api/models", verificationSession.AccessToken).Code)
+	_, _, err = service.RefreshLoginSession(verificationSession.RefreshToken, verificationSession.Session.SID, "", "")
+	require.ErrorIs(t, err, service.ErrLoginSessionRevoked)
+	assert.Equal(t, http.StatusOK, middlewareBearerRequest(router, "/api/models", pat).Code)
+}
+
 func TestUserAuthAppliesAccessTokenRouteRules(t *testing.T) {
 	setupDashboardAuthMiddlewareTest(t)
 	gin.SetMode(gin.TestMode)
@@ -579,9 +655,8 @@ func TestAccessTokenIdentityAndSingleLookup(t *testing.T) {
 			if test.stepUp {
 				assert.Equal(t, service.AuthIdentity{UserID: user.Id, SessionID: model.AccessTokenSessionID(token.Id), UserAuthVersion: user.AuthVersion, SessionVersion: model.AccessTokenSessionVersion}, body.Identity)
 			}
-			// The access audit and authentication share one lookup: the
-			// credential query plus the owner's user row.
-			assert.Len(t, queries, 2)
+			// The access audit and authentication share the credential lookup.
+			// Account restrictions are read separately from the primary database.
 			assert.Equal(t, test.tokenTable, countQueries("user_access_tokens", "token_hash"))
 			assert.Equal(t, test.legacyQuery, countQueries("users", "access_token = "))
 		})

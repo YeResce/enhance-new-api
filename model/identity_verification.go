@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 const (
@@ -21,6 +22,7 @@ type IdentityVerification struct {
 	VerificationType     string  `json:"verification_type" gorm:"type:varchar(16);not null;default:''"`
 	Status               int     `json:"status" gorm:"type:int;not null;default:0"`
 	NameMasked           string  `json:"name_masked" gorm:"type:varchar(64)"`
+	NameFingerprint      string  `json:"-" gorm:"type:varchar(64)"`
 	IdNumberMasked       string  `json:"id_number_masked" gorm:"type:varchar(32)"`
 	IdNumberHash         *string `json:"-" gorm:"type:varchar(64);uniqueIndex"`
 	EnterpriseNameMasked string  `json:"enterprise_name_masked" gorm:"type:varchar(128)"`
@@ -80,8 +82,11 @@ func GetIdentityVerificationSummary(userId int) (*IdentityVerificationSummary, e
 // a new account and marks the new user as verified in the same transaction.
 func CreateVerifiedIdentityWithTx(tx *gorm.DB, record *IdentityVerification) error {
 	record.Status = IdentityStatusVerified
-	if err := tx.Create(record).Error; err != nil {
+	if err := storeIdentityBinding(tx, record.binding()); err != nil {
 		return err
+	}
+	if err := tx.Session(&gorm.Session{Logger: logger.Discard}).Create(record).Error; err != nil {
+		return sanitizeDBError(err)
 	}
 	return tx.Model(&User{}).Where("id = ?", record.UserId).Update("identity_verified", IdentityStatusVerified).Error
 }
@@ -114,18 +119,7 @@ func CreditCodeLinkOwnerWithTx(tx *gorm.DB, creditCodeHash string) (int, error) 
 }
 
 func creditCodeLinkOwner(db *gorm.DB, creditCodeHash string) (int, error) {
-	if creditCodeHash == "" {
-		return 0, nil
-	}
-	var record IdentityVerification
-	err := db.Select("user_id").Where("credit_code_hash = ?", creditCodeHash).First(&record).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	return record.UserId, nil
+	return identityBindingOwner(db, "enterprise", creditCodeHash)
 }
 
 // EnsureIdentityVerificationWithTx returns the user's verification row locked
@@ -166,18 +160,7 @@ func IdentityHashLinkOwnerWithTx(tx *gorm.DB, idHash string) (int, error) {
 }
 
 func identityHashLinkOwner(db *gorm.DB, idHash string) (int, error) {
-	if idHash == "" {
-		return 0, nil
-	}
-	var record IdentityVerification
-	err := db.Select("user_id").Where("id_number_hash = ?", idHash).First(&record).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	return record.UserId, nil
+	return identityBindingOwner(db, "personal", idHash)
 }
 
 // SaveIdentityVerificationWithTx persists the verification row and keeps the
@@ -185,18 +168,20 @@ func identityHashLinkOwner(db *gorm.DB, idHash string) (int, error) {
 func SaveIdentityVerificationWithTx(tx *gorm.DB, record *IdentityVerification, verified bool) error {
 	if verified {
 		record.Status = IdentityStatusVerified
+		if err := storeIdentityBinding(tx, record.binding()); err != nil {
+			return err
+		}
 	}
-	if err := tx.Save(record).Error; err != nil {
-		return err
+	if err := tx.Session(&gorm.Session{Logger: logger.Discard}).Save(record).Error; err != nil {
+		return sanitizeDBError(err)
 	}
 	return tx.Model(&User{}).Where("id = ?", record.UserId).Update("identity_verified", boolToIdentityFlag(verified)).Error
 }
 
-// ResetIdentityVerificationWithTx deletes the verification row and clears the
-// user's verified flag. The ID number becomes available for a fresh
-// verification afterwards.
+// ResetIdentityVerificationWithTx clears the verification status while retaining
+// the original identity for subsequent verification.
 func ResetIdentityVerificationWithTx(tx *gorm.DB, userId int) error {
-	if err := tx.Where("user_id = ?", userId).Delete(&IdentityVerification{}).Error; err != nil {
+	if err := tx.Model(&IdentityVerification{}).Where("user_id = ?", userId).Update("status", IdentityStatusUnverified).Error; err != nil {
 		return err
 	}
 	return tx.Model(&User{}).Where("id = ?", userId).Update("identity_verified", IdentityStatusUnverified).Error

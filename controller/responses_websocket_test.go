@@ -22,6 +22,8 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay"
+	"github.com/QuantumNous/new-api/relay/channel/openai"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -37,6 +39,73 @@ import (
 )
 
 var responsesWSTestUserSequence atomic.Int64
+
+func TestOpenAIRealtimeRejectsOperationAfterAccountBan(t *testing.T) {
+	user, _ := setupResponsesWSRequestTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.AccountBan{}))
+	upgrader := websocket.Upgrader{}
+	type upstreamRead struct {
+		message string
+		err     error
+	}
+	reads := make(chan upstreamRead, 2)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			reads <- upstreamRead{err: err}
+			return
+		}
+		defer ws.Close()
+		_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+		for range 2 {
+			_, message, err := ws.ReadMessage()
+			reads <- upstreamRead{message: string(message), err: err}
+			if err != nil {
+				return
+			}
+		}
+	}))
+	defer upstream.Close()
+
+	gateway := gin.New()
+	gateway.GET("/v1/realtime", func(c *gin.Context) {
+		target, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(upstream.URL, "http"), nil)
+		if err != nil {
+			c.Status(http.StatusBadGateway)
+			return
+		}
+		defer target.Close()
+		client, err := upgrader.Upgrade(c.Writer, c.Request, nil)
+		if err != nil {
+			return
+		}
+		defer client.Close()
+		openai.OpenaiRealtimeHandler(c, &relaycommon.RelayInfo{
+			UserId: user.Id, ClientWs: client, TargetWs: target,
+			ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gpt-realtime"},
+		})
+	})
+	server := httptest.NewServer(gateway)
+	defer server.Close()
+	client, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http")+"/v1/realtime", nil)
+	require.NoError(t, err)
+	defer client.Close()
+	require.NoError(t, client.SetReadDeadline(time.Now().Add(5*time.Second)))
+	const operation = `{"type":"response.create"}`
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(operation)))
+	first := <-reads
+	require.NoError(t, first.err)
+	assert.Equal(t, operation, first.message)
+
+	_, err = model.BanAccount(user.Id, common.RoleAdminUser, "Policy violation")
+	require.NoError(t, err)
+	require.NoError(t, client.WriteMessage(websocket.TextMessage, []byte(operation)))
+	second := <-reads
+	assert.ErrorAs(t, second.err, new(*websocket.CloseError))
+	assert.Empty(t, second.message)
+	_, _, err = client.ReadMessage()
+	assert.ErrorAs(t, err, new(*websocket.CloseError))
+}
 
 func setupResponsesWSRequestTest(t *testing.T) (*model.User, *model.Token) {
 	t.Helper()
@@ -187,6 +256,7 @@ func TestResponsesWSRequestRunnerRefreshesBillingContextAndCleansBody(t *testing
 }
 
 func TestResponsesWSRequestRunnerRejectsRevokedCredentials(t *testing.T) {
+	require.NoError(t, i18n.Init())
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -203,6 +273,11 @@ func TestResponsesWSRequestRunnerRejectsRevokedCredentials(t *testing.T) {
 		}},
 		{name: "disabled user", status: http.StatusForbidden, update: func(t *testing.T, user *model.User, _ *model.Token) {
 			require.NoError(t, model.DB.Model(user).Update("status", common.UserStatusDisabled).Error)
+		}},
+		{name: "account banned after handshake", status: http.StatusForbidden, update: func(t *testing.T, user *model.User, _ *model.Token) {
+			require.NoError(t, model.DB.AutoMigrate(&model.AccountBan{}))
+			_, err := model.BanAccount(user.Id, common.RoleAdminUser, "Policy violation")
+			require.NoError(t, err)
 		}},
 		{name: "deleted token", status: http.StatusUnauthorized, update: func(t *testing.T, _ *model.User, token *model.Token) {
 			require.NoError(t, model.DB.Delete(token).Error)

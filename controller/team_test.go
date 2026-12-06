@@ -27,6 +27,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -69,6 +70,7 @@ func TestUpdateTeamMemberCapabilitiesCanPreserveOrRemoveExistingGrants(t *testin
 }
 
 func TestTeamKeyCreationAndUsageDatabaseMatrix(t *testing.T) {
+	require.NoError(t, i18n.Init())
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
 			var db *gorm.DB
@@ -84,7 +86,7 @@ func TestTeamKeyCreationAndUsageDatabaseMatrix(t *testing.T) {
 			}
 			tables := []any{&model.Token{}, &model.User{}, &model.Team{}, &model.TeamMember{}, &model.TeamPlan{},
 				&model.TeamSeat{}, &model.TeamSubscription{}, &model.TeamQuotaAccount{}, &model.TeamAuditLog{},
-				&model.TeamQuotaLedger{}, &model.TeamUsageRecord{}, &model.SystemTask{}}
+				&model.TeamQuotaLedger{}, &model.TeamUsageRecord{}, &model.SystemTask{}, &model.AccountBan{}}
 			if dialect != "sqlite" {
 				for _, table := range tables {
 					if db.Migrator().HasTable(table) {
@@ -136,6 +138,7 @@ func TestTeamKeyCreationAndUsageDatabaseMatrix(t *testing.T) {
 			router := gin.New()
 			router.POST("/team/tokens", func(c *gin.Context) { c.Set("id", owner.Id) }, CreateTeamToken)
 			router.GET("/usage", middleware.TokenAuthReadOnly(), GetTokenUsage)
+			router.GET("/v1/models", middleware.TokenAuth(), func(c *gin.Context) { c.Status(http.StatusOK) })
 			create := func(body string) (*httptest.ResponseRecorder, *model.Token, string, bool) {
 				t.Helper()
 				request := httptest.NewRequest(http.MethodPost, "/team/tokens", strings.NewReader(body))
@@ -170,6 +173,20 @@ func TestTeamKeyCreationAndUsageDatabaseMatrix(t *testing.T) {
 			require.Equal(t, http.StatusOK, legacyUsage.Code, legacyUsage.Body.String())
 			assert.NotContains(t, legacyUsage.Body.String(), `"team_quota"`)
 			assert.NotContains(t, legacyUsage.Body.String(), `"user_quota"`)
+			useKey := func() int {
+				request := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+				request.Header.Set("Authorization", "Bearer sk-"+legacyKey)
+				response := httptest.NewRecorder()
+				router.ServeHTTP(response, request)
+				return response.Code
+			}
+			assert.Equal(t, http.StatusOK, useKey())
+			ban, err := model.BanAccount(owner.Id, common.RoleAdminUser, "Policy violation")
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusForbidden, useKey())
+			assert.Equal(t, http.StatusForbidden, usage(legacyKey, "203.0.113.7:4321").Code)
+			require.NoError(t, model.ReleaseAccountBan(owner.Id, common.RoleAdminUser, ban.ID))
+			assert.Equal(t, http.StatusOK, useKey())
 
 			expires := now + 1800
 			response, created, key, ok := create(fmt.Sprintf(`{"owner_user_id":%d,"name":"limited","group":"auto","auto_groups":["premium","default"],"cross_group_retry":true,"expired_time":%d,"unlimited_quota":false,"remain_quota":50,"allow_ips":"203.0.113.0/24","allow_team_quota_query":true}`, owner.Id, expires))

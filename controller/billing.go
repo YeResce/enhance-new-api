@@ -10,23 +10,29 @@ import (
 )
 
 func GetSubscription(c *gin.Context) {
-	var remainQuota int
-	var usedQuota int
+	var quota int64
 	var err error
 	var token *model.Token
 	var expiredTime int64
-	if common.DisplayTokenStatEnabled || common.GetContextKeyInt(c, constant.ContextKeyTeamId) > 0 {
+	if subscriptionToken, ok := c.Get("subscription_token"); ok {
+		token = subscriptionToken.(*model.Token)
+		expiredTime = token.ExpiredTime
+		quota = token.SubscriptionAmountTotal
+	} else if common.DisplayTokenStatEnabled || common.GetContextKeyInt(c, constant.ContextKeyTeamId) > 0 {
 		tokenId := c.GetInt("token_id")
 		token, err = model.GetTokenById(tokenId)
 		if err == nil {
 			expiredTime = token.ExpiredTime
-			remainQuota = token.RemainQuota
-			usedQuota = token.UsedQuota
+			quota = int64(token.RemainQuota) + int64(token.UsedQuota)
 		}
 	} else {
 		userId := c.GetInt("id")
+		var remainQuota, usedQuota int
 		remainQuota, err = model.GetUserQuota(userId, false)
-		usedQuota, err = model.GetUserUsedQuota(userId)
+		if err == nil {
+			usedQuota, err = model.GetUserUsedQuota(userId)
+			quota = int64(remainQuota) + int64(usedQuota)
+		}
 	}
 	if expiredTime <= 0 {
 		expiredTime = 0
@@ -41,7 +47,6 @@ func GetSubscription(c *gin.Context) {
 		})
 		return
 	}
-	quota := remainQuota + usedQuota
 	amount := float64(quota)
 	// OpenAI 兼容接口中的 *_USD 字段含义保持“额度单位”对应值：
 	// 我们将其解释为以“站点展示类型”为准：
@@ -56,7 +61,8 @@ func GetSubscription(c *gin.Context) {
 	default:
 		amount = amount / common.QuotaPerUnit
 	}
-	if token != nil && token.UnlimitedQuota {
+	if token != nil && ((token.SubscriptionId == 0 && token.UnlimitedQuota) ||
+		(token.SubscriptionId != 0 && token.SubscriptionAmountTotal <= 0)) {
 		amount = 100000000
 	}
 	subscription := OpenAISubscriptionResponse{
@@ -72,18 +78,21 @@ func GetSubscription(c *gin.Context) {
 }
 
 func GetUsage(c *gin.Context) {
-	var quota int
+	var quota int64
 	var err error
 	var token *model.Token
-	if common.DisplayTokenStatEnabled || common.GetContextKeyInt(c, constant.ContextKeyTeamId) > 0 {
+	if subscriptionToken, ok := c.Get("subscription_token"); ok {
+		quota = subscriptionToken.(*model.Token).SubscriptionAmountUsed
+	} else if common.DisplayTokenStatEnabled || common.GetContextKeyInt(c, constant.ContextKeyTeamId) > 0 {
 		tokenId := c.GetInt("token_id")
 		token, err = model.GetTokenById(tokenId)
 		if err == nil {
-			quota = token.UsedQuota
+			quota = int64(token.UsedQuota)
 		}
 	} else {
 		userId := c.GetInt("id")
-		quota, err = model.GetUserUsedQuota(userId)
+		usedQuota, usageErr := model.GetUserUsedQuota(userId)
+		quota, err = int64(usedQuota), usageErr
 	}
 	if err != nil {
 		openAIError := types.OpenAIError{

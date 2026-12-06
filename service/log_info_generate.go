@@ -219,6 +219,9 @@ func appendBillingInfo(relayInfo *relaycommon.RelayInfo, other *model.LogOther) 
 		if relayInfo.SubscriptionPostDelta != 0 {
 			other.SetPublic("subscription_post_delta", relayInfo.SubscriptionPostDelta)
 		}
+		if relayInfo.SubscriptionUnchargedQuota > 0 {
+			other.SetAdmin("subscription_uncharged_quota", relayInfo.SubscriptionUnchargedQuota)
+		}
 		if relayInfo.SubscriptionPlanId != 0 {
 			other.SetPublic("subscription_plan_id", relayInfo.SubscriptionPlanId)
 		}

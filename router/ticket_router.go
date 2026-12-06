@@ -29,6 +29,7 @@ func registerTicketRoutes(apiRouter *gin.RouterGroup) {
 	handlePermissionRoute(adminTickets, http.MethodGet, "/:id", authz.SupportTicketRead, controller.GetAdminSupportTicket)
 	handlePermissionRoute(adminTickets, http.MethodPost, "/:id/replies", authz.SupportTicketOperate, controller.ReplyToAdminSupportTicket)
 	handlePermissionRoute(adminTickets, http.MethodPost, "/:id/internal-notes", authz.SupportTicketOperate, controller.AddAdminSupportTicketNote)
+	adminTickets.POST("/:id/appeal-decision", middleware.RequirePermission(authz.SupportTicketOperate), middleware.CriticalRateLimit(), middleware.AnonymousRequestBodyLimit(), controller.DecideAccountAppeal)
 	handlePermissionRoute(adminTickets, http.MethodPatch, "/:id", authz.SupportTicketOperate, controller.UpdateAdminSupportTicket)
 	handlePermissionRoute(adminTickets, http.MethodPost, "/:id/read", authz.SupportTicketRead, controller.MarkAdminSupportTicketRead)
 }

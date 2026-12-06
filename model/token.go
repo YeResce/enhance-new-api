@@ -34,10 +34,13 @@ type Token struct {
 	AllowUserQuotaQuery bool `json:"allow_user_quota_query"`
 	// 团队密钥：team_id > 0 表示团队 key，请求走团队额度（§8.2）；
 	// user_id 为密钥归属成员，team_created_by 为创建操作者（审计用）。
-	TeamId         int    `json:"team_id" gorm:"index;default:0"`
-	TeamCreatedBy  int    `json:"team_created_by" gorm:"default:0"`
-	CacheExpiresAt int64  `json:"-" gorm:"-"`
-	CacheMAC       string `json:"-" gorm:"-"`
+	TeamId                  int    `json:"team_id" gorm:"index;default:0"`
+	TeamCreatedBy           int    `json:"team_created_by" gorm:"default:0"`
+	CacheExpiresAt          int64  `json:"-" gorm:"-"`
+	CacheMAC                string `json:"-" gorm:"-"`
+	SubscriptionId          int    `json:"-" gorm:"-"`
+	SubscriptionAmountTotal int64  `json:"-" gorm:"-"`
+	SubscriptionAmountUsed  int64  `json:"-" gorm:"-"`
 }
 
 func (token *Token) GetAutoGroups() ([]string, error) {
@@ -286,6 +289,9 @@ func GetTokenById(id int) (*Token, error) {
 }
 
 func GetTokenByKey(key string, fromDB bool) (token *Token, err error) {
+	if strings.HasPrefix(key, SubscriptionKeyPrefix) {
+		return SubscriptionToken(key)
+	}
 	if !fromDB && common.RedisEnabled {
 		// Try Redis first
 		token, err := cacheGetTokenByKey(key)
@@ -309,9 +315,19 @@ func GetTokenByKey(key string, fromDB bool) (token *Token, err error) {
 }
 
 func (token *Token) Insert() error {
-	var err error
-	err = DB.Create(token).Error
-	return err
+	if token.TeamId != 0 {
+		return DB.Create(token).Error
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		user, err := lockIndependentBillingUser(tx, token.UserId)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if user.IndependentBillingActive {
+			return ErrIndependentBillingToken
+		}
+		return tx.Create(token).Error
+	})
 }
 
 // Update Make sure your token's fields is completed, because this will update non-zero values
@@ -320,9 +336,22 @@ func (token *Token) Update() (err error) {
 	if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
 		common.SysLog(common.LogText("failed to invalidate token cache before update: %s", cacheErr.Error()))
 	}
-	return DB.Model(token).Select("name", "status", "expired_time", "remain_quota", "unlimited_quota",
+	fields := []string{"name", "status", "expired_time", "remain_quota", "unlimited_quota",
 		"model_limits_enabled", "model_limits", "allow_ips", "group", "cross_group_retry", "auto_groups",
-		"allow_user_quota_query", "team_id", "team_created_by").Updates(token).Error
+		"allow_user_quota_query", "team_id", "team_created_by"}
+	if token.TeamId != 0 {
+		return DB.Model(token).Select(fields).Updates(token).Error
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		user, err := lockIndependentBillingUser(tx, token.UserId)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if user.IndependentBillingActive && token.Status != common.TokenStatusDisabled {
+			return ErrIndependentBillingToken
+		}
+		return tx.Model(token).Select(fields).Updates(token).Error
+	})
 }
 
 func (token *Token) SelectUpdate() (err error) {
@@ -330,7 +359,8 @@ func (token *Token) SelectUpdate() (err error) {
 		common.SysLog(common.LogText("failed to invalidate token cache before status update: %s", cacheErr.Error()))
 	}
 	// This can update zero values
-	return DB.Model(token).Select("accessed_time", "status").Updates(token).Error
+	return DB.Model(token).Where("status <> ?", common.TokenStatusDisabled).
+		Select("accessed_time", "status").Updates(token).Error
 }
 
 func (token *Token) Delete() (err error) {

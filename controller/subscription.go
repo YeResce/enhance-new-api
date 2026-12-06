@@ -1,11 +1,15 @@
 package controller
 
 import (
+	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -19,7 +23,8 @@ type SubscriptionPlanDTO struct {
 }
 
 type BillingPreferenceRequest struct {
-	BillingPreference string `json:"billing_preference"`
+	BillingPreference string                            `json:"billing_preference"`
+	ConfirmedTokens   *[]model.SubscriptionTokenPreview `json:"confirmed_tokens"`
 }
 
 // ---- User APIs ----
@@ -49,6 +54,19 @@ func GetSubscriptionSelf(c *gin.Context) {
 	userId := c.GetInt("id")
 	settingMap, _ := model.GetUserSetting(userId, false)
 	pref := common.NormalizeBillingPreference(settingMap.BillingPreference)
+	enabled, err := model.IndependentBillingEnabled()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	active, err := model.IndependentBillingActive(userId)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if active {
+		pref = model.IndependentBillingPreference
+	}
 
 	// Get all subscriptions (including expired)
 	allSubscriptions, err := model.GetAllUserSubscriptions(userId)
@@ -63,9 +81,10 @@ func GetSubscriptionSelf(c *gin.Context) {
 	}
 
 	common.ApiSuccess(c, gin.H{
-		"billing_preference": pref,
-		"subscriptions":      activeSubscriptions, // all active subscriptions
-		"all_subscriptions":  allSubscriptions,    // all subscriptions including expired
+		"billing_preference":          pref,
+		"independent_billing_enabled": enabled,
+		"subscriptions":               activeSubscriptions, // all active subscriptions
+		"all_subscriptions":           allSubscriptions,    // all subscriptions including expired
 	})
 }
 
@@ -76,20 +95,62 @@ func UpdateSubscriptionPreference(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	pref := common.NormalizeBillingPreference(req.BillingPreference)
-
-	user, err := model.GetUserById(userId, true)
+	pref := req.BillingPreference
+	if pref != model.IndependentBillingPreference {
+		pref = common.NormalizeBillingPreference(pref)
+	}
+	preview, err := model.SetSubscriptionBillingPreference(userId, pref, req.ConfirmedTokens)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	current := user.GetSetting()
-	current.BillingPreference = pref
-	if err := model.UpdateUserSetting(user.Id, current); err != nil {
-		common.ApiError(c, err)
+	if preview != nil {
+		common.ApiSuccess(c, gin.H{"confirmation_required": true, "tokens": preview})
 		return
 	}
 	common.ApiSuccess(c, gin.H{"billing_preference": pref})
+}
+
+func ManageSubscriptionKey(reset bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		identity, ok := requireBrowserSession(c)
+		if !ok {
+			return
+		}
+		id, err := strconv.Atoi(c.Param("id"))
+		if err != nil || id <= 0 {
+			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+			return
+		}
+		scope := service.VerificationScopeSubscriptionKeyRead
+		if reset {
+			scope = service.VerificationScopeSubscriptionKeyReset
+		}
+		context, err := common.Marshal(service.SubscriptionKeyContext{SubscriptionID: id})
+		if err != nil {
+			writeSecurityOperationError(c, err)
+			return
+		}
+		if middleware.RequireSecurityProof(c, service.VerificationOperation{Scope: scope, Context: context}) == nil {
+			return
+		}
+		key, err := model.ManageSubscriptionAPIKey(identity.UserID, id, reset)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				common.ApiErrorStatus(c, http.StatusNotFound, common.NewMessage("No active subscription"))
+			} else {
+				common.ApiError(c, err)
+			}
+			return
+		}
+		recordUserSecurityAudit(c, identity.UserID, scope, map[string]any{"subscription_id": id})
+		if reset {
+			common.ApiSuccess(c, nil)
+			return
+		}
+		common.ApiSuccess(c, gin.H{"key": key})
+	}
 }
 
 // ---- Admin APIs ----

@@ -2,12 +2,14 @@ package service
 
 import (
 	"context"
+	"crypto/hmac"
 	"errors"
 	"fmt"
 	"io"
 	"iter"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,6 +46,7 @@ var (
 	ErrIdentityVerificationLocked      = errors.New("identity verification is temporarily locked")
 	ErrIdentityVerificationRateLimited = errors.New("too many identity verification attempts")
 	ErrIdentityTypeUnavailable         = errors.New("identity verification type is not enabled")
+	errIdentityBindingKeyMissing       = errors.New("identity verification key is missing")
 )
 
 // IdentityVerificationInput is the typed payload of a verification attempt.
@@ -62,15 +65,17 @@ type IdentityVerificationInput struct {
 // IdentityVerificationResult is the safe, non-secret result of a successful
 // verification. Plaintext identity data never leaves the request.
 type IdentityVerificationResult struct {
-	Type                 string
-	NameMasked           string
-	IdNumberMasked       string
-	IdNumberHash         string
-	EnterpriseNameMasked string
-	CreditCodeMasked     string
-	CreditCodeHash       string
-	Provider             string
-	RequestId            string
+	Type                     string
+	NameMasked               string
+	NameFingerprint          string `json:"-"`
+	IdNumberMasked           string
+	IdNumberHash             string `json:"-"`
+	EnterpriseNameMasked     string
+	CreditCodeMasked         string
+	CreditCodeHash           string `json:"-"`
+	Provider                 string
+	RequestId                string
+	ReauthenticationRequired bool
 }
 
 // IdentityProviderOutcome is what the configured provider returned. It is only
@@ -137,6 +142,36 @@ func IdentityVerificationProviderName() string {
 // IdentityVerificationTypes returns the types users may choose.
 func IdentityVerificationTypes() []string {
 	return operation_setting.GetIdentityVerificationSetting().VerificationTypes()
+}
+
+// CheckPersonalIdentityRequirement reports configuration problems to administrators.
+func CheckPersonalIdentityRequirement() error {
+	setting := operation_setting.GetIdentityVerificationSetting()
+	if !setting.Enabled || !setting.PersonalEnabled {
+		return common.NewMessage("Enable personal real-name verification in the security settings")
+	}
+	if strings.TrimSpace(setting.Endpoint) == "" {
+		return common.NewMessage("Configure the personal verification endpoint in the security settings")
+	}
+	switch err := checkIdentityBindingKey(); {
+	case err == nil:
+		return nil
+	case errors.Is(err, errIdentityBindingKeyMissing):
+		return common.NewMessage("Set IDENTITY_VERIFICATION_SECRET on the server before requiring real-name verification")
+	case errors.Is(err, model.ErrIdentityKeyUnconfirmed):
+		return common.NewMessage("The real-name verification key does not match the database or has not been confirmed for existing records")
+	default:
+		return common.NewMessage("The real-name verification key could not be checked")
+	}
+}
+
+func checkIdentityBindingKey() error {
+	secret := os.Getenv("IDENTITY_VERIFICATION_SECRET")
+	if secret == "" {
+		return errIdentityBindingKeyMissing
+	}
+	digest := common.GenerateHMACWithKey([]byte(secret), "identity-binding-key-confirmation")
+	return model.ConfirmIdentityBindingKey(digest, os.Getenv("IDENTITY_VERIFICATION_LEGACY_KEY_CONFIRMED") == "true")
 }
 
 // NormalizeIdentityName trims and normalizes a real name. Only letters, spaces
@@ -309,6 +344,9 @@ func CreditCodeHash(creditCode string) string {
 }
 
 func identityHashKey() []byte {
+	if secret := os.Getenv("IDENTITY_VERIFICATION_SECRET"); secret != "" {
+		return []byte(secret + "|" + identityVerificationHashPurpose)
+	}
 	return []byte(common.SessionSecret + "|" + identityVerificationHashPurpose)
 }
 
@@ -331,6 +369,9 @@ func TestIdentityProvider(ctx context.Context, input IdentityVerificationInput) 
 // account. Nothing is persisted; the caller stores the result inside the user
 // creation transaction.
 func VerifyIdentityForRegistration(ctx context.Context, name, idNumber string) (*IdentityVerificationResult, error) {
+	if err := checkIdentityBindingKey(); err != nil {
+		return nil, ErrIdentityProviderUnavailable
+	}
 	setting := operation_setting.GetIdentityVerificationSetting()
 	if !setting.Enabled || !setting.PersonalEnabled {
 		return nil, ErrIdentityVerificationDisabled
@@ -357,7 +398,10 @@ func VerifyIdentityForRegistration(ctx context.Context, name, idNumber string) (
 
 // SubmitIdentityVerification verifies an existing account and persists the
 // masked result. Every failed attempt counts towards the configured lockout.
-func SubmitIdentityVerification(ctx context.Context, userId int, input IdentityVerificationInput) (*IdentityVerificationResult, error) {
+func SubmitIdentityVerification(ctx context.Context, userId int, input IdentityVerificationInput, accessVersion int64) (*IdentityVerificationResult, error) {
+	if err := checkIdentityBindingKey(); err != nil {
+		return nil, ErrIdentityProviderUnavailable
+	}
 	setting := operation_setting.GetIdentityVerificationSetting()
 	if !setting.Enabled {
 		return nil, ErrIdentityVerificationDisabled
@@ -372,22 +416,31 @@ func SubmitIdentityVerification(ctx context.Context, userId int, input IdentityV
 	now := common.GetTimestamp()
 
 	var alreadyVerified bool
+	var access model.User
+	var identityMismatch bool
 	if err := model.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		access, err = model.LockAccountAccess(tx, userId)
+		if err != nil {
+			return err
+		}
+		if access.Status != common.UserStatusEnabled || access.AccountAccessVersion != accessVersion ||
+			(access.ActiveBanID != 0 && access.RequireIdentityID == 0) ||
+			(access.RequireIdentityID != 0 && prepared.Type != operation_setting.IdentityVerificationTypePersonal) {
+			return model.ErrAccountRestrictionConflict
+		}
 		record, err := model.EnsureIdentityVerificationWithTx(tx, userId)
 		if err != nil {
 			return err
 		}
-		var userFlag int
-		if err := tx.Model(&model.User{}).Select("identity_verified").Where("id = ?", userId).Scan(&userFlag).Error; err != nil {
-			return err
-		}
-		if record.Status == model.IdentityStatusVerified || userFlag == model.IdentityStatusVerified {
+		if access.RequireIdentityID == 0 && record.Status == model.IdentityStatusVerified {
 			alreadyVerified = true
 			return nil
 		}
 		if err := guardIdentityAttempt(tx, record, setting, now); err != nil {
 			return err
 		}
+		identityMismatch = !prepared.matchesOriginal(record)
 		return tx.Model(&model.IdentityVerification{}).Where("id = ?", record.Id).Updates(map[string]any{
 			"attempt_count":        record.AttemptCount + 1,
 			"attempt_window_start": record.AttemptWindowStart,
@@ -397,6 +450,10 @@ func SubmitIdentityVerification(ctx context.Context, userId int, input IdentityV
 	}
 	if alreadyVerified {
 		return nil, ErrIdentityAlreadyVerified
+	}
+	if identityMismatch {
+		recordIdentityFailure(ctx, userId, setting)
+		return nil, ErrIdentityProviderRejected
 	}
 
 	owner, err := prepared.linkOwner()
@@ -414,13 +471,24 @@ func SubmitIdentityVerification(ctx context.Context, userId int, input IdentityV
 		return nil, err
 	}
 
-	var linkedElsewhere bool
+	var linkedElsewhere, reauthenticationRequired bool
 	if err := model.DB.Transaction(func(tx *gorm.DB) error {
+		current, err := model.LockAccountAccess(tx, userId)
+		if err != nil {
+			return err
+		}
+		if current.Status != common.UserStatusEnabled || current.AccountAccessVersion != accessVersion ||
+			current.RequireIdentityID != access.RequireIdentityID {
+			return model.ErrAccountRestrictionConflict
+		}
 		record, err := model.EnsureIdentityVerificationWithTx(tx, userId)
 		if err != nil {
 			return err
 		}
-		if record.Status == model.IdentityStatusVerified {
+		if !prepared.matchesOriginal(record) {
+			return model.ErrAccountRestrictionConflict
+		}
+		if current.RequireIdentityID == 0 && record.Status == model.IdentityStatusVerified {
 			alreadyVerified = true
 			return nil
 		}
@@ -433,8 +501,15 @@ func SubmitIdentityVerification(ctx context.Context, userId int, input IdentityV
 			return nil
 		}
 		applyVerifiedIdentity(record, prepared, setting, outcome)
-		return model.SaveIdentityVerificationWithTx(tx, record, true)
+		if err := model.SaveIdentityVerificationWithTx(tx, record, true); err != nil {
+			return err
+		}
+		reauthenticationRequired = current.RequireIdentityID != 0 && current.ActiveBanID == 0
+		return model.CompletePersonalIdentity(tx, current)
 	}); err != nil {
+		if errors.Is(err, model.ErrIdentityBindingConflict) {
+			return nil, ErrIdentityDuplicate
+		}
 		return nil, err
 	}
 	if alreadyVerified {
@@ -449,7 +524,9 @@ func SubmitIdentityVerification(ctx context.Context, userId int, input IdentityV
 			logger.LogWarn(ctx, common.LogText("identity verification user cache refresh failed user_id=%d error=%s", userId, invalidateErr.Error()))
 		}
 	}
-	return prepared.result(outcome, setting), nil
+	result := prepared.result(outcome, setting)
+	result.ReauthenticationRequired = reauthenticationRequired
+	return result, nil
 }
 
 // preparedIdentity holds the normalized fields of one attempt.
@@ -462,6 +539,36 @@ type preparedIdentity struct {
 	CreditCodeMasked     string
 	CreditCodeHash       string
 	Values               map[string]string
+}
+
+func (p *preparedIdentity) nameFingerprint() string {
+	name := p.Values["name"]
+	if p.Type == operation_setting.IdentityVerificationTypeEnterprise {
+		name = p.Values["enterprise_name"]
+	}
+	return common.GenerateHMACWithKey(identityHashKey(), "name:"+p.Type+":"+name)
+}
+
+func (p *preparedIdentity) matchesOriginal(record *model.IdentityVerification) bool {
+	switch {
+	case record.IdNumberHash != nil:
+		if p.Type != operation_setting.IdentityVerificationTypePersonal || p.IdNumberHash != *record.IdNumberHash {
+			return false
+		}
+		if record.NameFingerprint == "" {
+			return p.NameMasked == record.NameMasked
+		}
+	case record.CreditCodeHash != nil:
+		if p.Type != operation_setting.IdentityVerificationTypeEnterprise || p.CreditCodeHash != *record.CreditCodeHash {
+			return false
+		}
+		if record.NameFingerprint == "" {
+			return p.EnterpriseNameMasked == record.EnterpriseNameMasked
+		}
+	default:
+		return true
+	}
+	return hmac.Equal([]byte(p.nameFingerprint()), []byte(record.NameFingerprint))
 }
 
 func prepareIdentityInput(setting *operation_setting.IdentityVerificationSetting, input IdentityVerificationInput, requireEnabled bool) (*preparedIdentity, error) {
@@ -547,6 +654,7 @@ func (p *preparedIdentity) result(outcome *IdentityProviderOutcome, setting *ope
 	return &IdentityVerificationResult{
 		Type:                 p.Type,
 		NameMasked:           p.NameMasked,
+		NameFingerprint:      p.nameFingerprint(),
 		IdNumberMasked:       p.IdNumberMasked,
 		IdNumberHash:         p.IdNumberHash,
 		EnterpriseNameMasked: p.EnterpriseNameMasked,
@@ -560,6 +668,7 @@ func (p *preparedIdentity) result(outcome *IdentityProviderOutcome, setting *ope
 func applyVerifiedIdentity(record *model.IdentityVerification, prepared *preparedIdentity, setting *operation_setting.IdentityVerificationSetting, outcome *IdentityProviderOutcome) {
 	record.Status = model.IdentityStatusVerified
 	record.VerificationType = prepared.Type
+	record.NameFingerprint = prepared.nameFingerprint()
 	record.Provider = identityProviderLabel(setting)
 	record.RequestId = outcome.RequestId
 	record.VerifiedAt = common.GetTimestamp()

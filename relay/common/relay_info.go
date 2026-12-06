@@ -144,7 +144,10 @@ type RelayInfo struct {
 	// "" or "wallet" => wallet; "subscription" => subscription
 	BillingSource string
 	// SubscriptionId is the user_subscriptions.id used when BillingSource == "subscription"
-	SubscriptionId int
+	SubscriptionId             int
+	BoundSubscriptionId        int
+	SubscriptionUnchargedQuota int64
+	RealtimeReservedQuota      int
 	// SubscriptionPreConsumed is the amount pre-consumed on subscription item (quota units or 1)
 	SubscriptionPreConsumed int64
 	// SubscriptionPostDelta is the post-consume delta applied to amount_used (quota units; can be negative).
@@ -661,10 +664,11 @@ func genBaseRelayInfo(c *gin.Context, request dto.Request) *RelayInfo {
 
 		OriginModelName: originModelName,
 
-		TokenId:        common.GetContextKeyInt(c, constant.ContextKeyTokenId),
-		TokenKey:       common.GetContextKeyString(c, constant.ContextKeyTokenKey),
-		TokenUnlimited: common.GetContextKeyBool(c, constant.ContextKeyTokenUnlimited),
-		TokenGroup:     tokenGroup,
+		TokenId:             common.GetContextKeyInt(c, constant.ContextKeyTokenId),
+		BoundSubscriptionId: c.GetInt("bound_subscription_id"),
+		TokenKey:            common.GetContextKeyString(c, constant.ContextKeyTokenKey),
+		TokenUnlimited:      common.GetContextKeyBool(c, constant.ContextKeyTokenUnlimited),
+		TokenGroup:          tokenGroup,
 
 		isFirstResponse: true,
 		RelayMode:       relayconstant.Path2RelayMode(c.Request.URL.Path),

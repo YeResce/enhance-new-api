@@ -34,6 +34,7 @@ var accessTokenExemptRoutes = []string{
 	"GET /api/user-agreement",
 	"GET /api/privacy-policy",
 	"GET /api/about",
+	"GET /api/docs",
 	"GET /api/home_page_content",
 	"GET /api/ratio_config",
 	"GET /api/user/groups",
@@ -364,8 +365,30 @@ func TestNotificationsRequireAuthenticationAndFilterRecipients(t *testing.T) {
 		})
 	}
 
+	require.NoError(t, model.DB.AutoMigrate(&model.UserSession{}, &model.IdentityBinding{}, &model.IdentityVerificationRequest{}))
+	previousSecret := common.SessionSecret
+	common.SessionSecret = "notification-session-test"
+	t.Cleanup(func() { common.SessionSecret = previousSecret })
+	request, err := model.RequirePersonalIdentity(1, common.RoleRootUser, groupMember.Id, "notification-test")
+	require.NoError(t, err)
+	session, err := service.CreateLoginSession(groupMember.Id, "password", "", "")
+	require.NoError(t, err)
+	restricted := requestNotificationTestAPI(engine, session.AccessToken)
+	require.Equal(t, http.StatusOK, restricted.Code, restricted.Body.String())
+	var restrictedPayload struct {
+		Data []struct {
+			ID   string `json:"id"`
+			Kind string `json:"kind"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(restricted.Body.Bytes(), &restrictedPayload))
+	require.Len(t, restrictedPayload.Data, 1)
+	assert.Equal(t, "identity-requirement:"+strconv.FormatInt(request.ID, 10), restrictedPayload.Data[0].ID)
+	assert.Equal(t, "identity_requirement", restrictedPayload.Data[0].Kind)
+	assert.Equal(t, http.StatusForbidden, requestNotificationTestAPI(engine, groupToken).Code)
+
 	setNotificationOptionsForTest(t, false, string(notificationData))
-	response := requestNotificationTestAPI(engine, groupToken)
+	response := requestNotificationTestAPI(engine, selectedToken)
 	var disabledPayload struct {
 		Data []any `json:"data"`
 	}

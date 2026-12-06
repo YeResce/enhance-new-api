@@ -119,6 +119,8 @@ func TestGetServiceCatalogListsEnabledPlansWithoutManagementFields(t *testing.T)
 	})
 	assert.Equal(t, model.ServiceDisplayModePreset, catalog.PersonalSubscriptions[0].DisplayConfig.Mode)
 	assert.Equal(t, "standard", catalog.TeamServices[0].DisplayConfig.Style)
+	assert.True(t, catalog.MarketingDisplay.Enabled)
+	assert.Equal(t, []string{model.SubscriptionMarketingSavings, model.SubscriptionMarketingHighlights}, catalog.MarketingDisplay.Modules)
 
 	body := recorder.Body.String()
 	assert.NotContains(t, body, "stripe-private")

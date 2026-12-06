@@ -310,6 +310,13 @@ func UpdateOption(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
+	case model.SubscriptionMarketingDisplayOptionKey:
+		canonical, canonicalErr := model.CanonicalSubscriptionMarketingDisplayConfigJSON(option.Value.(string))
+		if canonicalErr != nil {
+			common.ApiError(c, canonicalErr)
+			return
+		}
+		option.Value = canonical
 	case "ImageRatio":
 		err = ratio_setting.UpdateImageRatioByJSONString(option.Value.(string))
 		if err != nil {

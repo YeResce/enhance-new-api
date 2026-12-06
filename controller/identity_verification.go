@@ -6,12 +6,13 @@ import (
 	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
+	"github.com/google/uuid"
 )
 
 // GetIdentityVerificationStatus returns the current user's masked verification
@@ -25,6 +26,14 @@ func GetIdentityVerificationStatus(c *gin.Context) {
 		"types":              service.IdentityVerificationTypes(),
 		"restricted_actions": service.IdentityVerificationRestrictedActions(),
 		"provider":           service.IdentityVerificationProviderName(),
+	}
+	if middleware.AccountAccess(c).RequireIdentityID != 0 {
+		data["types"] = []string{}
+		if setting.Enabled && setting.PersonalEnabled {
+			data["types"] = []string{operation_setting.IdentityVerificationTypePersonal}
+		}
+		common.ApiSuccess(c, data)
+		return
 	}
 	if setting.Enabled && setting.EnterpriseEnabled && setting.EnterpriseRequiresLegalRepresentative() {
 		data["enterprise_requires_legal_representative"] = true
@@ -62,7 +71,7 @@ func SubmitIdentityVerification(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	result, err := service.SubmitIdentityVerification(c.Request.Context(), userId, request)
+	result, err := service.SubmitIdentityVerification(c.Request.Context(), userId, request, middleware.AccountAccess(c).AccountAccessVersion)
 	if err != nil {
 		recordUserSecurityAudit(c, userId, "user.identity_verify", map[string]any{
 			"success":  false,
@@ -79,18 +88,34 @@ func SubmitIdentityVerification(c *gin.Context) {
 		"provider": result.Provider,
 		"type":     result.Type,
 	})
+	if result.ReauthenticationRequired {
+		// Only clear the completing session's cookie. Another tab can have
+		// already signed in with a different session.
+		if identity, ok := middleware.GetSessionAuthIdentity(c); ok {
+			if refresh, err := c.Cookie(service.RefreshCookieName); err == nil {
+				if sid, ok := service.RefreshTokenSID(refresh); ok && sid == identity.SessionID {
+					service.ClearRefreshCookie(c)
+				}
+			}
+		}
+	}
 	common.ApiSuccess(c, gin.H{
-		"verified":               true,
-		"verification_type":      result.Type,
-		"name_masked":            result.NameMasked,
-		"id_number_masked":       result.IdNumberMasked,
-		"enterprise_name_masked": result.EnterpriseNameMasked,
-		"credit_code_masked":     result.CreditCodeMasked,
-		"verified_at":            common.GetTimestamp(),
+		"verified":                  true,
+		"verification_type":         result.Type,
+		"name_masked":               result.NameMasked,
+		"id_number_masked":          result.IdNumberMasked,
+		"enterprise_name_masked":    result.EnterpriseNameMasked,
+		"credit_code_masked":        result.CreditCodeMasked,
+		"verified_at":               common.GetTimestamp(),
+		"reauthentication_required": result.ReauthenticationRequired,
 	})
 }
 
 func writeIdentityVerificationError(c *gin.Context, err error) {
+	if errors.Is(err, model.ErrAccountRestrictionConflict) {
+		writeAccountRestrictionError(c, err)
+		return
+	}
 	var retry *service.IdentityRetryError
 	if errors.As(err, &retry) {
 		code := "IDENTITY_VERIFICATION_RATE_LIMITED"
@@ -186,19 +211,40 @@ func ResetUserIdentityVerification(c *gin.Context) {
 		common.ApiErrorT(c, "No permission to access users of same or higher level")
 		return
 	}
-	if err := model.DB.Transaction(func(tx *gorm.DB) error {
-		return model.ResetIdentityVerificationWithTx(tx, id)
-	}); err != nil {
-		common.ApiError(c, err)
+	record, err := model.GetIdentityVerification(id)
+	if err != nil {
+		writeAccountRestrictionError(c, err)
+		return
+	}
+	enterprise := record != nil && record.CreditCodeHash != nil
+	if !enterprise {
+		if err := service.CheckPersonalIdentityRequirement(); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	proof := requireAdminUserProof(c, service.VerificationScopeAdminAccountRestriction, service.AdminAccountRestrictionContext{
+		UserID: id, Action: "reset_identity",
+	})
+	if proof == nil {
+		return
+	}
+	audit := map[string]any{"username": target.Username, "id": id, "verification_method": proof.Method}
+	if enterprise {
+		err = model.ResetEnterpriseIdentity(id, c.GetInt("role"))
+	} else {
+		var result model.IdentityVerificationRequest
+		result, err = model.RequirePersonalIdentity(c.GetInt("id"), c.GetInt("role"), id, uuid.NewString())
+		audit["request_id"] = result.ID
+	}
+	if err != nil {
+		writeAccountRestrictionError(c, err)
 		return
 	}
 	if err := model.PublishUserAuthCache(id); err != nil {
 		_ = model.InvalidateUserCache(id)
 	}
-	recordManageAuditFor(c, id, "user.identity_verification_reset", map[string]any{
-		"username": target.Username,
-		"id":       id,
-	})
+	recordManageAuditFor(c, id, "user.identity_verification_reset", audit)
 	common.ApiSuccessT(c, "Real-name verification for this user has been reset", nil)
 }
 

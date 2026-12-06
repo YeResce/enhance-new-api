@@ -122,7 +122,17 @@ func ChargeViolationFeeIfNeeded(ctx *gin.Context, relayInfo *relaycommon.RelayIn
 		return false
 	}
 
-	if err := PostConsumeQuota(relayInfo, feeQuota, 0, true); err != nil {
+	var err error
+	if relayInfo.BoundSubscriptionId != 0 {
+		requestId := relayInfo.RequestId + "-fee"
+		_, err = model.ReserveIndependentSubscription(requestId, relayInfo.UserId, relayInfo.BoundSubscriptionId, relayInfo.TokenKey, int64(feeQuota))
+		if err == nil {
+			_, err = model.AdjustIndependentSubscription(requestId, relayInfo.BoundSubscriptionId, int64(feeQuota), false)
+		}
+	} else {
+		err = PostConsumeQuota(relayInfo, feeQuota, 0, true)
+	}
+	if err != nil {
 		logger.LogError(ctx, common.LogText("failed to charge violation fee: %s", err.Error()))
 		return false
 	}

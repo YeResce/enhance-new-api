@@ -36,8 +36,9 @@ type PublicTeamService struct {
 }
 
 type PublicServiceCatalog struct {
-	PersonalSubscriptions []PublicPersonalSubscription `json:"personal_subscriptions"`
-	TeamServices          []PublicTeamService          `json:"team_services"`
+	PersonalSubscriptions []PublicPersonalSubscription             `json:"personal_subscriptions"`
+	TeamServices          []PublicTeamService                      `json:"team_services"`
+	MarketingDisplay      model.SubscriptionMarketingDisplayConfig `json:"marketing_display"`
 }
 
 func publicTeamService(plan *model.TeamPlan) PublicTeamService {
@@ -60,7 +61,11 @@ func GetServiceCatalog(c *gin.Context) {
 	catalog := PublicServiceCatalog{
 		PersonalSubscriptions: []PublicPersonalSubscription{},
 		TeamServices:          []PublicTeamService{},
+		MarketingDisplay:      model.ParseSubscriptionMarketingDisplayConfig(""),
 	}
+	common.OptionMapRWMutex.RLock()
+	catalog.MarketingDisplay = model.ParseSubscriptionMarketingDisplayConfig(common.OptionMap[model.SubscriptionMarketingDisplayOptionKey])
+	common.OptionMapRWMutex.RUnlock()
 	if !operation_setting.IsPaymentComplianceConfirmed() {
 		common.ApiSuccess(c, catalog)
 		return

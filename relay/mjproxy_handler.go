@@ -212,19 +212,12 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 		}
 	}
 
-	userQuota, err := model.GetUserQuota(info.UserId, false)
-	if err != nil {
-		return &dto.MidjourneyResponse{
-			Code:        4,
-			Description: err.Error(),
-		}
+	quotaError := reserveMidjourneyQuota(c, info, priceData.Quota, true)
+	if quotaError != nil {
+		return quotaError
 	}
-
-	if userQuota-priceData.Quota < 0 {
-		return &dto.MidjourneyResponse{
-			Code:        4,
-			Description: "quota_not_enough",
-		}
+	if info.Billing != nil {
+		defer info.Billing.Refund(c)
 	}
 	requestURL := getMjRequestPath(c.Request.URL.String())
 	baseURL := c.GetString("base_url")
@@ -535,19 +528,11 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 		}
 	}
 
-	userQuota, err := model.GetUserQuota(relayInfo.UserId, false)
-	if err != nil {
-		return &dto.MidjourneyResponse{
-			Code:        4,
-			Description: err.Error(),
-		}
+	if quotaError := reserveMidjourneyQuota(c, relayInfo, priceData.Quota, consumeQuota); quotaError != nil {
+		return quotaError
 	}
-
-	if consumeQuota && userQuota-priceData.Quota < 0 {
-		return &dto.MidjourneyResponse{
-			Code:        4,
-			Description: "quota_not_enough",
-		}
+	if relayInfo.Billing != nil {
+		defer relayInfo.Billing.Refund(c)
 	}
 
 	service.RequestPolicy(c).BeginAttempt(&model.Channel{Id: c.GetInt("channel_id")}, relayInfo.UsingGroup)
@@ -703,6 +688,27 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 			Code:        4,
 			Description: "close_response_body_failed",
 		}
+	}
+	return nil
+}
+
+func reserveMidjourneyQuota(c *gin.Context, info *relaycommon.RelayInfo, quota int, billable bool) *dto.MidjourneyResponse {
+	if info.BoundSubscriptionId != 0 {
+		reservation := 0
+		if billable {
+			reservation = quota
+		}
+		if err := service.PreConsumeBilling(c, reservation, info); err != nil {
+			return &dto.MidjourneyResponse{Code: 4, Description: err.Error()}
+		}
+		return nil
+	}
+	userQuota, err := model.GetUserQuota(info.UserId, false)
+	if err != nil {
+		return &dto.MidjourneyResponse{Code: 4, Description: err.Error()}
+	}
+	if billable && userQuota < quota {
+		return &dto.MidjourneyResponse{Code: 4, Description: "quota_not_enough"}
 	}
 	return nil
 }

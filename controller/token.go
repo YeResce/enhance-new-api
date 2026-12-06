@@ -210,6 +210,18 @@ func GetTokenKey(c *gin.Context) {
 func GetTokenStatus(c *gin.Context) {
 	tokenId := c.GetInt("token_id")
 	userId := c.GetInt("id")
+	if subscriptionToken, ok := c.Get("subscription_token"); ok {
+		token := subscriptionToken.(*model.Token)
+		c.JSON(http.StatusOK, gin.H{
+			"object":          "credit_summary",
+			"total_granted":   token.SubscriptionAmountTotal,
+			"total_used":      token.SubscriptionAmountUsed,
+			"total_available": max(token.SubscriptionAmountTotal-token.SubscriptionAmountUsed, 0),
+			"expires_at":      token.ExpiredTime * 1000,
+			"unlimited_quota": token.SubscriptionAmountTotal <= 0,
+		})
+		return
+	}
 	token, err := model.GetTokenByIds(tokenId, userId)
 	if err != nil {
 		common.ApiError(c, err)
@@ -270,6 +282,12 @@ func GetTokenUsage(c *gin.Context) {
 		"model_limits":         token.GetModelLimitsMap(),
 		"model_limits_enabled": token.IsModelLimitsEnabled(),
 		"expires_at":           expiredAt,
+	}
+	if token.SubscriptionId != 0 {
+		data["total_granted"] = token.SubscriptionAmountTotal
+		data["total_used"] = token.SubscriptionAmountUsed
+		data["total_available"] = max(token.SubscriptionAmountTotal-token.SubscriptionAmountUsed, 0)
+		data["unlimited_quota"] = token.SubscriptionAmountTotal <= 0
 	}
 	// 用户额度只在令牌允许时返回；IP 白名单已由 TokenAuthReadOnly 检查。
 	if token.AllowUserQuotaQuery && token.TeamId > 0 {

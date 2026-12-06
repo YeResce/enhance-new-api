@@ -118,6 +118,15 @@ type SupportTicketDetail struct {
 	Messages      []SupportTicketMessage `json:"messages"`
 	Username      string                 `json:"username,omitempty"`
 	AssigneeName  string                 `json:"assignee_name,omitempty"`
+	Appeal        *SupportTicketAppeal   `json:"appeal,omitempty"`
+}
+
+type SupportTicketAppeal struct {
+	ID           int64  `json:"id"`
+	Reason       string `json:"reason"`
+	Decision     string `json:"decision,omitempty"`
+	DecisionNote string `json:"decision_note,omitempty"`
+	Active       bool   `json:"active"`
 }
 
 type SupportTicketUpdate struct {
@@ -133,6 +142,7 @@ func MigrateSupportTickets(db *gorm.DB) error {
 		&SupportTicketMessage{},
 		&SupportTicketRead{},
 		&SupportTicketReplyTemplate{},
+		&AccountBan{},
 	)
 }
 
@@ -280,6 +290,15 @@ func GetSupportTicket(db *gorm.DB, ticketID int64, viewerID int, admin bool) (*S
 		return nil, err
 	}
 	detail := &SupportTicketDetail{SupportTicket: ticket, Messages: messages}
+	var appeal AccountBan
+	if err := db.Where("ticket_id = ?", ticketID).First(&appeal).Error; err == nil {
+		detail.Appeal = &SupportTicketAppeal{
+			ID: appeal.ID, Reason: appeal.Reason, Decision: appeal.Decision,
+			DecisionNote: appeal.DecisionNote, Active: appeal.ReleasedAt == 0,
+		}
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
 	if admin {
 		var owner User
 		if err := db.Select("id", "username").First(&owner, ticket.UserID).Error; err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {

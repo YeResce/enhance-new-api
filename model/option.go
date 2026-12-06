@@ -34,6 +34,8 @@ func AllOption() ([]*Option, error) {
 func InitOptionMap() {
 	common.OptionMapRWMutex.Lock()
 	common.OptionMap = make(map[string]string)
+	common.OptionMap[IndependentBillingOption] = "false"
+	common.OptionMap[SubscriptionMarketingDisplayOptionKey] = DefaultSubscriptionMarketingDisplayConfigJSON()
 
 	// 添加原有的系统配置
 	common.OptionMap["FileUploadPermission"] = strconv.Itoa(common.FileUploadPermission)
@@ -80,6 +82,7 @@ func InitOptionMap() {
 	common.OptionMap["SMTPForceAuthLogin"] = strconv.FormatBool(common.SMTPForceAuthLogin)
 	common.OptionMap["Notice"] = ""
 	common.OptionMap["About"] = ""
+	common.OptionMap["DocsContent"] = ""
 	common.OptionMap["HomePageContent"] = ""
 	common.OptionMap["Footer"] = common.Footer
 	common.OptionMap["SystemName"] = common.SystemName
@@ -243,6 +246,10 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == SubscriptionMarketingDisplayOptionKey {
+		_, err := CanonicalSubscriptionMarketingDisplayConfigJSON(value)
+		return err
+	}
 	if key == registrationrule.OptionKey {
 		return common.NewMessage("Use the custom rules editor to change these rules")
 	}
@@ -307,6 +314,15 @@ func validateOptionValue(key string, value string) error {
 }
 
 func UpdateOption(key string, value string) error {
+	if key == IndependentBillingOption {
+		if value != "true" && value != "false" {
+			return common.NewMessage("Invalid parameters")
+		}
+		if err := SetIndependentBillingEnabled(value == "true"); err != nil {
+			return err
+		}
+		return updateOptionMap(key, value)
+	}
 	if IsRequestPolicyOption(key) {
 		return UpdateRequestPolicyOptions(map[string]string{key: value})
 	}
@@ -342,6 +358,9 @@ func UpdateOption(key string, value string) error {
 // is touched — safe for callers that must commit a set of related options
 // atomically (e.g. payment gateway binding).
 func UpdateOptionsBulk(values map[string]string) error {
+	if _, exists := values[IndependentBillingOption]; exists {
+		return common.NewMessage("Invalid parameters")
+	}
 	if len(values) == 0 {
 		return nil
 	}

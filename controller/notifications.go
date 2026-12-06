@@ -3,8 +3,10 @@ package controller
 import (
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/console_setting"
 
@@ -17,6 +19,7 @@ type PublicNotification struct {
 	Title       map[string]string `json:"title"`
 	Content     map[string]string `json:"content"`
 	PublishDate string            `json:"publishDate"`
+	Kind        string            `json:"kind,omitempty"`
 }
 
 func GetCurrentUserNotifications(c *gin.Context) {
@@ -26,6 +29,30 @@ func GetCurrentUserNotifications(c *gin.Context) {
 			"success": false,
 			"message": "Unauthorized",
 		})
+		return
+	}
+	access := middleware.AccountAccess(c)
+	if access.AccountRestricted() {
+		if _, ok := requireBrowserSession(c); !ok {
+			return
+		}
+		result := make([]PublicNotification, 0, 1)
+		if access.RequireIdentityID != 0 {
+			var request model.IdentityVerificationRequest
+			if err := model.DB.First(&request, access.RequireIdentityID).Error; err != nil {
+				writeAccountRestrictionError(c, err)
+				return
+			}
+			result = append(result, PublicNotification{
+				ID:          "identity-requirement:" + strconv.FormatInt(request.ID, 10),
+				Type:        "warning",
+				Kind:        "identity_requirement",
+				Title:       map[string]string{"en": "Real-name verification required"},
+				Content:     map[string]string{"en": "Complete personal real-name verification to restore account access."},
+				PublishDate: time.Unix(request.CreatedAt, 0).UTC().Format(time.RFC3339),
+			})
+		}
+		common.ApiSuccess(c, result)
 		return
 	}
 

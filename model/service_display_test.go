@@ -190,3 +190,33 @@ func TestServiceDisplayConfigAcceptsBoundedPresetAndTemplateLayouts(t *testing.T
 		})
 	}
 }
+
+func TestSubscriptionMarketingDisplayAllowsNoModulesAndPreservesOrder(t *testing.T) {
+	canonical, err := CanonicalSubscriptionMarketingDisplayConfigJSON(`{"enabled":true,"modules":[]}`)
+	require.NoError(t, err)
+	assert.Equal(t, []string{}, ParseSubscriptionMarketingDisplayConfig(canonical).Modules)
+
+	canonical, err = CanonicalSubscriptionMarketingDisplayConfigJSON(`{"enabled":false,"modules":["highlights","savings"]}`)
+	require.NoError(t, err)
+	config := ParseSubscriptionMarketingDisplayConfig(canonical)
+	assert.False(t, config.Enabled)
+	assert.Equal(t, []string{SubscriptionMarketingHighlights, SubscriptionMarketingSavings}, config.Modules)
+}
+
+func TestServiceDisplayConfigPersistsPopularityAndUsageReferencePrice(t *testing.T) {
+	config := DefaultServiceDisplayConfig(ServiceDisplayPersonal)
+	config.Popular = true
+	config.UsageReferencePrice = 25
+	data, err := common.Marshal(config)
+	require.NoError(t, err)
+	canonical, err := CanonicalServiceDisplayConfigJSON(string(data), ServiceDisplayPersonal)
+	require.NoError(t, err)
+	parsed := ParseServiceDisplayConfig(canonical, ServiceDisplayPersonal)
+	assert.True(t, parsed.Popular)
+	assert.Equal(t, 25.0, parsed.UsageReferencePrice)
+
+	config.UsageReferencePrice = -1
+	data, err = common.Marshal(config)
+	require.NoError(t, err)
+	assert.Error(t, ValidateServiceDisplayConfig(string(data), ServiceDisplayPersonal))
+}

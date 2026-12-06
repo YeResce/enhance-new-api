@@ -77,23 +77,27 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 		setTaskImageCount(other, info.PriceData.OtherRatios()["image_count"])
 	}
 	appendTaskLogInfo(task, other)
+	if info.SubscriptionUnchargedQuota > 0 {
+		other.SetAdmin("subscription_uncharged_quota", info.SubscriptionUnchargedQuota)
+	}
 	attachQuotaSaturation(c, info, other)
 	if len(info.RequestPluginSteps) > 0 {
 		other.SetAdmin("request_plugins", info.RequestPluginSteps)
 	}
 	appendRequestPluginRecord(info, other)
+	quota := info.PriceData.Quota - int(info.SubscriptionUnchargedQuota)
 	model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
 		ChannelId: info.ChannelId,
 		ModelName: info.OriginModelName,
 		TokenName: tokenName,
-		Quota:     info.PriceData.Quota,
+		Quota:     quota,
 		Content:   logContent,
 		TokenId:   info.TokenId,
 		Group:     info.UsingGroup,
 		Other:     other,
 	})
-	model.UpdateUserUsedQuotaAndRequestCount(info.UserId, info.PriceData.Quota)
-	model.UpdateChannelUsedQuota(info.ChannelId, info.PriceData.Quota)
+	model.UpdateUserUsedQuotaAndRequestCount(info.UserId, quota)
+	model.UpdateChannelUsedQuota(info.ChannelId, quota)
 }
 
 // ---------------------------------------------------------------------------
@@ -272,7 +276,13 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 	}
 
 	// 1. 退还资金来源（钱包或订阅）
-	if err := taskAdjustFunding(task, -quota); err != nil {
+	var err error
+	if task.PrivateData.SubscriptionChargeId != "" {
+		_, err = model.AdjustIndependentSubscription(task.PrivateData.SubscriptionChargeId, task.PrivateData.SubscriptionId, 0, false)
+	} else {
+		err = taskAdjustFunding(task, -quota)
+	}
+	if err != nil {
 		logger.LogWarn(ctx, common.LogText("failed to refund the funding source, task %s: %s", task.TaskID, err.Error()))
 		return false
 	}
@@ -334,7 +344,21 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	))
 
 	// 调整资金来源
-	if err := taskAdjustFunding(task, quotaDelta); err != nil {
+	var err error
+	if task.PrivateData.SubscriptionChargeId != "" {
+		var charged int64
+		charged, err = model.AdjustIndependentSubscription(task.PrivateData.SubscriptionChargeId, task.PrivateData.SubscriptionId, int64(actualQuota), false)
+		if err == nil {
+			actualQuota = int(charged)
+			quotaDelta = actualQuota - preConsumedQuota
+			if quotaDelta == 0 {
+				return
+			}
+		}
+	} else {
+		err = taskAdjustFunding(task, quotaDelta)
+	}
+	if err != nil {
 		logger.LogError(ctx, common.LogText("failed to adjust funding for the difference, task %s: %s", task.TaskID, err.Error()))
 		return
 	}

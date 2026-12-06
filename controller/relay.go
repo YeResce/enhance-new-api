@@ -795,6 +795,9 @@ func executeTaskSubmissionWith(
 	task.PrivateData.UpstreamTaskID = result.UpstreamTaskID
 	task.PrivateData.BillingSource = relayInfo.BillingSource
 	task.PrivateData.SubscriptionId = relayInfo.SubscriptionId
+	if relayInfo.BoundSubscriptionId != 0 {
+		task.PrivateData.SubscriptionChargeId = relayInfo.RequestId
+	}
 	task.PrivateData.TokenId = relayInfo.TokenId
 	task.PrivateData.NodeName = common.NodeName
 	task.PrivateData.BillingContext = &model.TaskBillingContext{
@@ -875,6 +878,12 @@ func executeTaskSubmissionWith(
 		return nil, taskErr
 	}
 	perfmetrics.RecordImmediateTaskResult(relayInfo, result.Immediate)
+	if relayInfo.SubscriptionUnchargedQuota > 0 {
+		task.Quota = result.Quota - int(relayInfo.SubscriptionUnchargedQuota)
+		if err := task.UpdateQuota(); err != nil {
+			common.SysError(common.LogText("update task quota error: %s", err.Error()))
+		}
+	}
 	if task.Status != model.TaskStatusFailure {
 		service.MarkRequestPolicySuccess(c, nil)
 	} else {

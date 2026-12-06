@@ -47,7 +47,7 @@ func PrepareMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.
 	if quota < 0 {
 		return false, errors.New("quota cannot be negative")
 	}
-	if relayInfo.BillingSource == BillingSourceSubscription {
+	if relayInfo.BillingSource == BillingSourceSubscription && relayInfo.BoundSubscriptionId == 0 {
 		return false, errors.New("legacy Midjourney billing does not support subscriptions")
 	}
 	if relayInfo.TeamId > 0 {
@@ -55,6 +55,10 @@ func PrepareMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.
 	}
 
 	task.Quota = quota
+	if relayInfo.BoundSubscriptionId != 0 {
+		task.TokenId = relayInfo.TokenId
+		task.SubscriptionChargeId = relayInfo.RequestId
+	}
 	task.BillingChannelId = task.ChannelId
 	if relayInfo.ChannelMeta != nil && relayInfo.ChannelId > 0 {
 		task.BillingChannelId = relayInfo.ChannelId
@@ -72,6 +76,15 @@ func SettleMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.M
 	}
 	if task == nil || task.Id == 0 {
 		return false, errors.New("Midjourney task must be persisted before billing")
+	}
+	if task.SubscriptionChargeId != "" {
+		if relayInfo.Billing == nil {
+			return false, errors.New("subscription billing session is missing")
+		}
+		if err := relayInfo.Billing.Settle(task.Quota); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 
 	result, billingErr := postConsumeQuotaWithResult(relayInfo, task.Quota, 0, true)
@@ -102,7 +115,13 @@ func RefundMidjourneyQuota(ctx context.Context, task *model.Midjourney, reason s
 		return true
 	}
 
-	if err := model.IncreaseUserQuota(task.UserId, quota, false); err != nil {
+	var err error
+	if task.SubscriptionChargeId != "" {
+		_, err = model.AdjustIndependentSubscription(task.SubscriptionChargeId, -task.TokenId, 0, false)
+	} else {
+		err = model.IncreaseUserQuota(task.UserId, quota, false)
+	}
+	if err != nil {
 		logger.LogWarn(ctx, common.LogText("failed to refund Midjourney user quota, task %s: %s", task.MjId, err.Error()))
 		return false
 	}

@@ -316,6 +316,10 @@ func TestTaskArtifactAccessRejectsAmbiguousHistoricalTaskID(t *testing.T) {
 
 func TestLegacyVideoArtifactContentUsesGetResultURL(t *testing.T) {
 	task := setupGenericTaskTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.AccountBan{}))
+	previousSecret := common.CryptoSecret
+	common.CryptoSecret = "artifact-access-ban-test"
+	t.Cleanup(func() { common.CryptoSecret = previousSecret })
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "bytes=0-3", r.Header.Get("Range"))
 		w.Header().Set("Content-Type", "video/mp4")
@@ -331,22 +335,25 @@ func TestLegacyVideoArtifactContentUsesGetResultURL(t *testing.T) {
 	task.FailReason = "https://stale.invalid/legacy-fallback.mp4"
 	require.NoError(t, model.DB.Save(task).Error)
 
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	c.Set(middleware.TaskArtifactAccessContextKey, true)
-	c.Params = gin.Params{
-		{Key: "key", Value: task.TaskID},
-		{Key: "artifact_key", Value: "video"},
+	access, err := service.IssueTaskArtifactAccess(task.TaskID, "video")
+	require.NoError(t, err)
+	engine := gin.New()
+	engine.GET("/v1/tasks/:key/artifacts/:artifact_key/content",
+		middleware.TokenOrTaskArtifactAccessAuth("key", "artifact_key"), TaskArtifactContent)
+	request := func() *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		path := "/v1/tasks/" + task.TaskID + "/artifacts/video/content"
+		request := httptest.NewRequest(http.MethodGet, path+"?"+service.TaskArtifactAccessQueryParameter+"="+url.QueryEscape(access), nil)
+		request.Header.Set("Range", "bytes=0-3")
+		engine.ServeHTTP(recorder, request)
+		return recorder
 	}
-	c.Request = httptest.NewRequest(
-		http.MethodGet,
-		"/v1/tasks/"+task.TaskID+"/artifacts/video/content",
-		nil,
-	)
-	c.Request.Header.Set("Range", "bytes=0-3")
-
-	TaskArtifactContent(c)
-
+	assert.Equal(t, http.StatusPartialContent, request().Code)
+	ban, err := model.BanAccount(task.UserId, common.RoleAdminUser, "Policy violation")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, request().Code)
+	require.NoError(t, model.ReleaseAccountBan(task.UserId, common.RoleAdminUser, ban.ID))
+	recorder := request()
 	assert.Equal(t, http.StatusPartialContent, recorder.Code)
 	assert.Equal(t, "data", recorder.Body.String())
 	assert.Equal(t, "bytes 0-3/4", recorder.Header().Get("Content-Range"))

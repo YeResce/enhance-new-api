@@ -10,14 +10,15 @@ import (
 // UserVerificationState is an authoritative, credential-free projection for
 // choosing an authentication method. Loading it never fetches credential secrets.
 type UserVerificationState struct {
-	UserID      int
-	Status      int
-	Role        int
-	AuthVersion int64
-	HasPassword bool
-	HasTwoFA    bool
-	TwoFALocked bool
-	HasPasskey  bool
+	UserID               int
+	Status               int
+	Role                 int
+	AuthVersion          int64
+	AccountAccessVersion int64
+	HasPassword          bool
+	HasTwoFA             bool
+	TwoFALocked          bool
+	HasPasskey           bool
 }
 
 func GetUserVerificationState(userID int) (*UserVerificationState, error) {
@@ -30,7 +31,7 @@ func getUserVerificationState(tx *gorm.DB, userID int, forUpdate bool) (*UserVer
 	}
 	var state UserVerificationState
 	query := tx.Model(&User{}).Select(
-		"id AS user_id, status, role, auth_version, CASE WHEN password <> '' THEN 1 ELSE 0 END AS has_password, "+
+		"id AS user_id, status, role, auth_version, account_access_version, CASE WHEN password <> '' THEN 1 ELSE 0 END AS has_password, "+
 			"EXISTS (?) AS has_two_fa, EXISTS (?) AS two_fa_locked, EXISTS (?) AS has_passkey",
 		tx.Model(&TwoFA{}).Select("1").Where("user_id = ? AND is_enabled = ?", userID, true),
 		tx.Model(&TwoFA{}).Select("1").Where("user_id = ? AND is_enabled = ? AND locked_until > ?", userID, true, time.Now()),
@@ -69,7 +70,7 @@ func CreateUserSessionFromLoginFlow(token string, session *UserSession, validate
 		}
 		now := time.Now().Unix()
 		var activeCount, issuanceCount int64
-		if err := tx.Model(&UserSession{}).Where("user_id = ? AND status = ? AND expires_at > ?", session.UserID, UserSessionStatusActive, now).Count(&activeCount).Error; err != nil {
+		if err := tx.Model(&UserSession{}).Where("user_id = ? AND status = ? AND expires_at > ? AND account_access_version = ?", session.UserID, UserSessionStatusActive, now, state.AccountAccessVersion).Count(&activeCount).Error; err != nil {
 			return err
 		}
 		if activeCount >= int64(common.UserSessionActiveLimit) {
@@ -81,6 +82,7 @@ func CreateUserSessionFromLoginFlow(token string, session *UserSession, validate
 		if issuanceCount >= int64(common.UserSessionIssuanceLimit) {
 			return ErrUserSessionIssuanceLimit
 		}
+		session.AccountAccessVersion = state.AccountAccessVersion
 		return createUserSessionWithTx(tx, session)
 	})
 	if err != nil {

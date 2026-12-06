@@ -119,6 +119,46 @@ func TestSecurityLoginCodeCompletesOnce(t *testing.T) {
 	}
 }
 
+func TestRestrictedPasswordLoginRequiresMFAAndCreatesRestrictedSession(t *testing.T) {
+	user, oldIdentity := setupSecurityEnrollmentTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.IdentityVerificationRequest{}))
+	previousPasswordLogin := common.PasswordLoginEnabled
+	common.PasswordLoginEnabled = true
+	t.Cleanup(func() { common.PasswordLoginEnabled = previousPasswordLogin })
+	factor := &model.TwoFA{UserId: user.Id, Secret: "JBSWY3DPEHPK3PXP", IsEnabled: true}
+	require.NoError(t, model.DB.Create(factor).Error)
+	request, err := model.RequirePersonalIdentity(9, common.RoleAdminUser, user.Id, "login-requirement")
+	require.NoError(t, err)
+	_, _, _, err = service.ValidateDashboardSession(oldIdentity)
+	require.ErrorIs(t, err, service.ErrLoginSessionRevoked)
+
+	response := securityEnrollmentRequest("POST", "/api/user/login", `{"username":"enrollment-user","password":"enrollment-password"}`, "", service.AuthIdentity{}, Login)
+	var result securityEnrollmentResponse
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	require.True(t, result.Success, response.Body.String())
+	assert.Empty(t, response.Header().Values("Set-Cookie"))
+	var challenge service.LoginChallenge
+	require.NoError(t, common.Unmarshal(result.Data, &challenge))
+	require.True(t, challenge.RequireVerification)
+
+	code, err := totp.GenerateCode(factor.Secret, time.Now())
+	require.NoError(t, err)
+	body, err := common.Marshal(map[string]string{"flow_token": challenge.FlowToken, "code": code})
+	require.NoError(t, err)
+	response = securityEnrollmentRequest("POST", "/api/user/login/verify", string(body), "", service.AuthIdentity{}, VerifyLogin)
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	require.True(t, result.Success, response.Body.String())
+	var bundle service.AuthBundle
+	require.NoError(t, common.Unmarshal(result.Data, &bundle))
+	identity, err := service.ParseAccessToken(bundle.AccessToken)
+	require.NoError(t, err)
+	_, _, access, err := service.ValidateDashboardSession(identity)
+	require.NoError(t, err)
+	assert.Equal(t, request.ID, access.RequireIdentityID)
+	_, _, err = service.ValidateLoginSession(identity)
+	assert.ErrorIs(t, err, model.ErrAccountRestrictionConflict)
+}
+
 func TestSecurityLoginRejectsChangedOrExpiredAuthorization(t *testing.T) {
 	for _, change := range []string{"expired", "disabled user", "auth version", "factor removed", "factor locked", "legacy flow", "wrong method", "other purpose"} {
 		t.Run(change, func(t *testing.T) {
@@ -166,6 +206,9 @@ func TestSecurityLoginPasskeyDoesNotRequireAdditionalTwoFA(t *testing.T) {
 	for _, direct := range []bool{false, true} {
 		t.Run(fmt.Sprintf("direct=%t", direct), func(t *testing.T) {
 			user, _ := setupSecurityEnrollmentTest(t)
+			require.NoError(t, model.DB.AutoMigrate(&model.AccountBan{}))
+			ban, err := model.BanAccount(user.Id, common.RoleAdminUser, "Policy violation")
+			require.NoError(t, err)
 			key := newSecurityLoginPasskey(t, user.Id)
 			require.NoError(t, model.DB.Create(&model.TwoFA{UserId: user.Id, Secret: "JBSWY3DPEHPK3PXP", IsEnabled: true}).Error)
 			for _, verified := range []bool{false, true} {
@@ -217,7 +260,11 @@ func TestSecurityLoginPasskeyDoesNotRequireAdditionalTwoFA(t *testing.T) {
 				if verified {
 					var bundle service.AuthBundle
 					require.NoError(t, common.Unmarshal(result.Data, &bundle))
-					assert.NotEmpty(t, bundle.AccessToken)
+					identity, err := service.ParseAccessToken(bundle.AccessToken)
+					require.NoError(t, err)
+					_, _, access, err := service.ValidateDashboardSession(identity)
+					require.NoError(t, err)
+					assert.Equal(t, ban.ID, access.ActiveBanID)
 				} else {
 					assert.Empty(t, response.Header().Values("Set-Cookie"))
 				}
@@ -346,7 +393,10 @@ func TestSecurityLoginAllPrimaryTransportsRequireAdditionalVerification(t *testi
 			} else {
 				user, _ = setupSecurityEnrollmentTest(t)
 			}
-			newSecurityLoginPasskey(t, user.Id)
+			require.NoError(t, model.DB.AutoMigrate(&model.AccountBan{}))
+			_, err := model.BanAccount(user.Id, common.RoleAdminUser, "Policy violation")
+			require.NoError(t, err)
+			key := newSecurityLoginPasskey(t, user.Id)
 			var response *httptest.ResponseRecorder
 			switch transport {
 			case "telegram":
@@ -404,7 +454,27 @@ func TestSecurityLoginAllPrimaryTransportsRequireAdditionalVerification(t *testi
 			assert.Empty(t, response.Header().Values("Set-Cookie"))
 			count, err := model.CountActiveUserSessions(user.Id, time.Now().Unix())
 			require.NoError(t, err)
-			assert.EqualValues(t, 1, count)
+			assert.Zero(t, count)
+			if transport == "oauth" {
+				flowToken, challenge := beginSecurityLoginPasskey(t, result.Data.FlowToken)
+				var credential map[string]any
+				require.NoError(t, common.Unmarshal(securityPasskeyResponse(t, key, challenge, false, 0, true), &credential))
+				body, err := common.Marshal(map[string]any{
+					"flow_token": result.Data.FlowToken, "passkey_flow_token": flowToken, "credential": credential,
+				})
+				require.NoError(t, err)
+				response := securityEnrollmentRequest("POST", "/api/user/login/passkey/finish", string(body), "", service.AuthIdentity{}, LoginPasskeyFinish)
+				var completion securityEnrollmentResponse
+				require.NoError(t, common.Unmarshal(response.Body.Bytes(), &completion))
+				require.True(t, completion.Success, response.Body.String())
+				var bundle service.AuthBundle
+				require.NoError(t, common.Unmarshal(completion.Data, &bundle))
+				identity, err := service.ParseAccessToken(bundle.AccessToken)
+				require.NoError(t, err)
+				_, _, access, err := service.ValidateDashboardSession(identity)
+				require.NoError(t, err)
+				assert.NotZero(t, access.ActiveBanID)
+			}
 		})
 	}
 }
@@ -1131,7 +1201,7 @@ func TestOAuthBindIgnoresLegacyGitHubUsernames(t *testing.T) {
 
 func setupRegistrationAbuseTest(t *testing.T) {
 	t.Helper()
-	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.UserSession{}, &model.InviteReward{}, &model.RegistrationAbuseEvent{}, &model.RegistrationAbuseBlock{}, &model.RegistrationMailboxLock{}, &model.Log{}, &model.AuditLog{}, &model.IdentityVerification{})
+	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.UserSession{}, &model.InviteReward{}, &model.RegistrationAbuseEvent{}, &model.RegistrationAbuseBlock{}, &model.RegistrationMailboxLock{}, &model.Log{}, &model.AuditLog{}, &model.IdentityVerification{}, &model.IdentityBinding{}, &model.IdentityBindingKey{})
 	oldDB, oldLogDB := model.DB, model.LOG_DB
 	oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
 	oldRedis, oldRegister, oldPassword, oldEmail := common.RedisEnabled, common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled
@@ -1663,6 +1733,7 @@ func TestOAuthRegistrationPersistsInviter(t *testing.T) {
 }
 
 func TestRegistrationRequiresIdentityVerification(t *testing.T) {
+	t.Setenv("IDENTITY_VERIFICATION_SECRET", "registration-identity-test-key")
 	setupRegistrationAbuseTest(t)
 	const validID = "11010519491231002X"
 	const rejectedID = "440524198001010013"
@@ -1759,6 +1830,7 @@ func TestRegistrationRequiresIdentityVerification(t *testing.T) {
 }
 
 func TestIdentityVerificationIsSingleUse(t *testing.T) {
+	t.Setenv("IDENTITY_VERIFICATION_SECRET", "registration-identity-test-key")
 	setupRegistrationAbuseTest(t)
 	const validID = "11010519491231002X"
 	var providerCalls atomic.Int32
@@ -1807,6 +1879,80 @@ func TestIdentityVerificationIsSingleUse(t *testing.T) {
 	second := submit()
 	assert.Contains(t, second, "already verified")
 	assert.Equal(t, int32(1), providerCalls.Load(), "a verified account must not call the provider again")
+}
+
+func TestRequiredIdentityVerificationRejectsStaleProviderResponse(t *testing.T) {
+	t.Setenv("IDENTITY_VERIFICATION_SECRET", "required-identity-test-key")
+	setupRegistrationAbuseTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.IdentityVerificationRequest{}))
+	user := model.User{Username: "repeat-verification", AffCode: "repeat-verification", Role: common.RoleCommonUser}
+	require.NoError(t, model.DB.Create(&user).Error)
+
+	var calls atomic.Int32
+	requestReplaced := make(chan error, 1)
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		switch calls.Add(1) {
+		case 2:
+			_, err := model.RequirePersonalIdentity(9, common.RoleAdminUser, user.Id, "new-requirement")
+			requestReplaced <- err
+		case 3:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":"0000"}`))
+	}))
+	defer provider.Close()
+	setting := operation_setting.GetIdentityVerificationSetting()
+	setting.Enabled = true
+	setting.PersonalEnabled = true
+	setting.Endpoint = provider.URL
+	setting.ContentType = operation_setting.IdentityVerificationContentTypeJSON
+	setting.BodyTemplate = `{"name":"{{name}}","id_number":"{{id_number}}"}`
+	setting.Headers = "{}"
+	setting.SuccessPath = "code"
+	setting.SuccessValues = "0000"
+	setting.SignMode = operation_setting.IdentityVerificationSignModeNone
+	setting.TimeoutSeconds = 5
+
+	input := service.IdentityVerificationInput{Type: "personal", RealName: "Test User", IdNumber: "11010519491231002X"}
+	_, err := service.SubmitIdentityVerification(t.Context(), user.Id, input, 0)
+	require.NoError(t, err)
+	older, err := model.RequirePersonalIdentity(9, common.RoleAdminUser, user.Id, "old-requirement")
+	require.NoError(t, err)
+	access, err := model.ReadAccountAccess(user.Id)
+	require.NoError(t, err)
+	_, err = service.SubmitIdentityVerification(t.Context(), user.Id, input, access.AccountAccessVersion)
+	require.ErrorIs(t, err, model.ErrAccountRestrictionConflict)
+	select {
+	case err := <-requestReplaced:
+		require.NoError(t, err)
+	default:
+		t.Fatal("the provider did not replace the request")
+	}
+	current, err := model.ReadAccountAccess(user.Id)
+	require.NoError(t, err)
+	require.NotZero(t, current.RequireIdentityID)
+	require.NotEqual(t, older.ID, current.RequireIdentityID)
+	_, err = service.SubmitIdentityVerification(t.Context(), user.Id, input, current.AccountAccessVersion)
+	require.ErrorIs(t, err, service.ErrIdentityProviderUnavailable)
+	access, err = model.ReadAccountAccess(user.Id)
+	require.NoError(t, err)
+	require.Equal(t, current.RequireIdentityID, access.RequireIdentityID)
+
+	wrongName := input
+	wrongName.RealName = "Test Test"
+	_, err = service.SubmitIdentityVerification(t.Context(), user.Id, wrongName, current.AccountAccessVersion)
+	require.ErrorIs(t, err, service.ErrIdentityProviderRejected)
+	assert.EqualValues(t, 3, calls.Load())
+
+	input.RealName = "  Test   User "
+	result, err := service.SubmitIdentityVerification(t.Context(), user.Id, input, current.AccountAccessVersion)
+	require.NoError(t, err)
+	assert.True(t, result.ReauthenticationRequired)
+	access, err = model.ReadAccountAccess(user.Id)
+	require.NoError(t, err)
+	assert.True(t, access.AccountAccessAllowed())
+	assert.Greater(t, access.AccountAccessVersion, current.AccountAccessVersion)
 }
 
 func TestIdentityVerificationStatusListsEnabledTypes(t *testing.T) {

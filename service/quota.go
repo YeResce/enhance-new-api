@@ -121,6 +121,25 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 	quota, clamp := calculateAudioQuota(quotaInfo)
 	noteQuotaClamp(relayInfo, clamp)
 
+	if relayInfo.BoundSubscriptionId != 0 {
+		if clamp != nil {
+			return 0, clamp
+		}
+		if relayInfo.Billing == nil {
+			return 0, errors.New("subscription billing session is missing")
+		}
+		target, clamp := common.QuotaFromFloatChecked(float64(relayInfo.RealtimeReservedQuota) + float64(quota))
+		if clamp != nil {
+			noteQuotaClamp(relayInfo, clamp)
+			return 0, clamp
+		}
+		if err := relayInfo.Billing.ReserveBeforeSubmit(target); err != nil {
+			return 0, err
+		}
+		relayInfo.RealtimeReservedQuota = target
+		return quota, nil
+	}
+
 	// 团队请求不读个人钱包（§5.6 item 6）；团队与不限额 key 跳过钱包校验。
 	if relayInfo.BillingSource != BillingSourceTeam {
 		userQuota, err := model.GetUserQuota(relayInfo.UserId, false)
@@ -226,13 +245,15 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 		logContent = append(logContent, common.NewMessage("Possibly an upstream timeout"))
 		logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d",
 			relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, modelName, relayInfo.FinalPreConsumedQuota))
-	} else {
-		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, quota)
-		model.UpdateChannelUsedQuota(relayInfo.ChannelId, quota)
 	}
 
 	if err := SettleBilling(ctx, relayInfo, quota); err != nil {
 		logger.LogError(ctx, common.LogText("error settling billing: %s", err.Error()))
+	}
+	quota -= int(relayInfo.SubscriptionUnchargedQuota)
+	if totalTokens != 0 {
+		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, quota)
+		model.UpdateChannelUsedQuota(relayInfo.ChannelId, quota)
 	}
 
 	logModel := modelName
@@ -365,13 +386,15 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		logContent = append(logContent, common.NewMessage("Possibly an upstream timeout"))
 		logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d",
 			relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, billingModelName, relayInfo.FinalPreConsumedQuota))
-	} else {
-		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, quota)
-		model.UpdateChannelUsedQuota(relayInfo.ChannelId, quota)
 	}
 
 	if err := SettleBilling(ctx, relayInfo, quota); err != nil {
 		logger.LogError(ctx, common.LogText("error settling billing: %s", err.Error()))
+	}
+	quota -= int(relayInfo.SubscriptionUnchargedQuota)
+	if totalTokens != 0 || fixedPriceBilling {
+		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, quota)
+		model.UpdateChannelUsedQuota(relayInfo.ChannelId, quota)
 	}
 
 	logModel := billingModelName
@@ -432,6 +455,9 @@ func PostConsumeQuota(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQu
 }
 
 func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQuota int, sendEmail bool) (result postConsumeQuotaResult, err error) {
+	if relayInfo != nil && relayInfo.BoundSubscriptionId != 0 {
+		return result, errors.New("independent subscription billing requires a reservation")
+	}
 
 	// 1) Consume from wallet quota OR subscription item
 	if relayInfo != nil && relayInfo.BillingSource == BillingSourceTeam {

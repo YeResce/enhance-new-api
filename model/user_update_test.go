@@ -723,15 +723,19 @@ func openIdentityVerificationTestDB(t *testing.T, dialect string) *gorm.DB {
 	initCol()
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
+	if dialect == "sqlite" {
+		sqlDB.SetMaxOpenConns(1)
+	}
 	t.Cleanup(func() {
-		_ = db.Migrator().DropTable(&IdentityVerification{}, &User{})
+		_ = db.Migrator().DropTable(&SupportTicketRead{}, &SupportTicketMessage{}, &SupportTicket{}, &SupportTicketReplyTemplate{})
+		_ = db.Migrator().DropTable(&IdentityBindingKey{}, &IdentityBinding{}, &IdentityVerification{}, &IdentityVerificationRequest{}, &AccountBan{}, &User{})
 		_ = sqlDB.Close()
 		DB = previous
 		common.SetMainDatabaseType(previousType)
 		initCol()
 	})
 	DB = db
-	require.NoError(t, db.Migrator().DropTable(&IdentityVerification{}, &User{}))
+	require.NoError(t, db.Migrator().DropTable(&IdentityBindingKey{}, &IdentityBinding{}, &IdentityVerification{}, &IdentityVerificationRequest{}, &AccountBan{}, &User{}))
 	return db
 }
 
@@ -739,9 +743,9 @@ func TestIdentityVerificationUniquenessAndReset(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
 			db := openIdentityVerificationTestDB(t, dialect)
-			require.NoError(t, db.AutoMigrate(&User{}, &IdentityVerification{}))
+			require.NoError(t, db.AutoMigrate(&User{}, &IdentityVerification{}, &IdentityBinding{}, &IdentityBindingKey{}))
 			// Second migration must be a no-op on an existing schema.
-			require.NoError(t, db.AutoMigrate(&User{}, &IdentityVerification{}))
+			require.NoError(t, db.AutoMigrate(&User{}, &IdentityVerification{}, &IdentityBinding{}, &IdentityBindingKey{}))
 
 			first := User{Username: "verified-owner", Password: "password-placeholder", Status: common.UserStatusEnabled, AffCode: "identity-owner"}
 			second := User{Username: "second-user", Password: "password-placeholder", Status: common.UserStatusEnabled, AffCode: "identity-second"}
@@ -814,69 +818,303 @@ func TestIdentityVerificationUniquenessAndReset(t *testing.T) {
 			}))
 			owner, err = IdentityHashLinkOwner(idHash)
 			require.NoError(t, err)
-			assert.Zero(t, owner)
+			assert.Equal(t, first.Id, owner)
 			require.NoError(t, db.First(&reloaded, first.Id).Error)
 			assert.Equal(t, IdentityStatusUnverified, reloaded.IdentityVerified)
 			record, err := GetIdentityVerification(first.Id)
 			require.NoError(t, err)
-			assert.Nil(t, record)
+			require.NotNil(t, record)
+			assert.Equal(t, IdentityStatusUnverified, record.Status)
 
-			// After a reset the identity can be verified by another account.
-			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+			require.ErrorIs(t, db.Transaction(func(tx *gorm.DB) error {
 				candidate, err := EnsureIdentityVerificationWithTx(tx, third.Id)
 				if err != nil {
 					return err
 				}
 				candidate.IdNumberHash = &idHash
 				return SaveIdentityVerificationWithTx(tx, candidate, true)
+			}), ErrIdentityBindingConflict)
+			owner, err = IdentityHashLinkOwner(idHash)
+			require.NoError(t, err)
+			assert.Equal(t, first.Id, owner)
+			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+				return retainDeletedUserIdentity(tx, first.Id)
 			}))
 			owner, err = IdentityHashLinkOwner(idHash)
 			require.NoError(t, err)
-			assert.Equal(t, third.Id, owner)
+			assert.Equal(t, -1, owner)
+
+			// A registration transaction and an account verification compete for
+			// the same previously unbound identity.
+			racingHash := common.GenerateHMAC("identity-registration-race")
+			register := User{Username: "concurrent-registration", AffCode: "concurrent-signup"}
+			start := make(chan struct{})
+			results := make(chan error, 2)
+			go func() {
+				<-start
+				results <- db.Transaction(func(tx *gorm.DB) error {
+					if err := tx.Create(&register).Error; err != nil {
+						return err
+					}
+					return CreateVerifiedIdentityWithTx(tx, &IdentityVerification{UserId: register.Id, IdNumberHash: &racingHash})
+				})
+			}()
+			go func() {
+				<-start
+				results <- db.Transaction(func(tx *gorm.DB) error {
+					record, err := EnsureIdentityVerificationWithTx(tx, third.Id)
+					if err != nil {
+						return err
+					}
+					record.IdNumberHash = &racingHash
+					return SaveIdentityVerificationWithTx(tx, record, true)
+				})
+			}()
+			close(start)
+			firstErr, secondErr := <-results, <-results
+			if firstErr == nil {
+				require.ErrorIs(t, secondErr, ErrIdentityBindingConflict)
+			} else {
+				require.NoError(t, secondErr)
+				require.ErrorIs(t, firstErr, ErrIdentityBindingConflict)
+			}
+			owner, err = IdentityHashLinkOwner(racingHash)
+			require.NoError(t, err)
+			var registrationCount int64
+			require.NoError(t, db.Model(&User{}).Where("username = ?", register.Username).Count(&registrationCount).Error)
+			if owner == third.Id {
+				assert.Zero(t, registrationCount)
+			} else {
+				assert.Equal(t, register.Id, owner)
+				assert.EqualValues(t, 1, registrationCount)
+			}
 		})
 	}
 }
 
-// TestIdentityVerificationMigrationUpgrade simulates a database created before
-// this feature: the users table has no identity_verified column and the
-// verification table does not exist. Startup migration must add both, preserve
-// existing rows and stay idempotent on a second run.
 func TestIdentityVerificationMigrationUpgrade(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
 			db := openIdentityVerificationTestDB(t, dialect)
 			require.NoError(t, db.AutoMigrate(&User{}, &IdentityVerification{}))
-			require.NoError(t, db.Migrator().DropColumn(&User{}, "identity_verified"))
-			require.True(t, db.Migrator().HasTable(&User{}))
-			assert.False(t, db.Migrator().HasColumn(&User{}, "identity_verified"))
-
-			require.NoError(t, db.Model(&User{}).Create(map[string]any{
-				"username": "legacy-user",
-				"password": "password-placeholder",
-				"status":   common.UserStatusEnabled,
-				"role":     common.RoleCommonUser,
-				"quota":    0,
-			}).Error)
-
-			require.NoError(t, db.AutoMigrate(&User{}, &IdentityVerification{}))
-			require.NoError(t, db.AutoMigrate(&User{}, &IdentityVerification{}))
-			require.True(t, db.Migrator().HasColumn(&User{}, "identity_verified"))
-
-			var legacy User
-			require.NoError(t, db.Where("username = ?", "legacy-user").First(&legacy).Error)
-			assert.Equal(t, IdentityStatusUnverified, legacy.IdentityVerified)
-			assert.Equal(t, common.UserStatusEnabled, legacy.Status)
-
+			legacy := User{Username: "legacy-user", Password: "password-placeholder", Status: common.UserStatusDisabled, IdentityVerified: IdentityStatusVerified}
+			require.NoError(t, db.Create(&legacy).Error)
 			idHash := common.GenerateHMAC("identity-verification-upgrade-test")
-			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
-				return CreateVerifiedIdentityWithTx(tx, &IdentityVerification{
-					UserId: legacy.Id, NameMasked: "张*", IdNumberMasked: "110***********002X",
-					IdNumberHash: &idHash, VerifiedAt: common.GetTimestamp(),
-				})
-			}))
+			deletedHash := common.GenerateHMAC("identity-verification-upgrade-deleted")
+			require.NoError(t, db.Create(&[]IdentityVerification{
+				{UserId: legacy.Id, Status: IdentityStatusVerified, IdNumberHash: &idHash, VerifiedAt: common.GetTimestamp()},
+				{UserId: legacy.Id + 1, Status: IdentityStatusVerified, CreditCodeHash: &deletedHash, VerifiedAt: common.GetTimestamp()},
+			}).Error)
+			for range 2 {
+				require.NoError(t, db.AutoMigrate(&User{}, &IdentityVerification{}, &IdentityBinding{}, &IdentityBindingKey{}, &IdentityVerificationRequest{}, &AccountBan{}))
+				require.NoError(t, MigrateIdentityBindings(db))
+			}
+			var persisted User
+			require.NoError(t, db.First(&persisted, legacy.Id).Error)
+			assert.Equal(t, common.UserStatusDisabled, persisted.Status)
+			assert.Equal(t, IdentityStatusVerified, persisted.IdentityVerified)
+			assert.Zero(t, persisted.RequireIdentityID)
+			assert.ErrorIs(t, ConfirmIdentityBindingKey("confirmed", false), ErrIdentityKeyUnconfirmed)
+			require.NoError(t, ConfirmIdentityBindingKey("confirmed", true))
+			require.NoError(t, ConfirmIdentityBindingKey("confirmed", false))
+			assert.ErrorIs(t, ConfirmIdentityBindingKey("different", true), ErrIdentityKeyUnconfirmed)
 			owner, err := IdentityHashLinkOwner(idHash)
 			require.NoError(t, err)
 			assert.Equal(t, legacy.Id, owner)
+			owner, err = CreditCodeLinkOwner(deletedHash)
+			require.NoError(t, err)
+			assert.Equal(t, -1, owner)
+			deleted, err := GetIdentityVerification(legacy.Id + 1)
+			require.NoError(t, err)
+			assert.Nil(t, deleted)
+		})
+	}
+}
+
+func TestAccountRestrictionsDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := openIdentityVerificationTestDB(t, dialect)
+			for range 2 {
+				require.NoError(t, db.AutoMigrate(&User{}, &IdentityVerification{}, &IdentityBinding{}, &IdentityVerificationRequest{}, &AccountBan{}))
+				require.NoError(t, MigrateSupportTickets(db))
+				require.NoError(t, MigrateIdentityBindings(db))
+			}
+			var version string
+			versionQuery := "SELECT version()"
+			if dialect == "sqlite" {
+				versionQuery = "SELECT sqlite_version()"
+			}
+			require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
+			t.Log(version)
+			users := []User{
+				{Username: "appealing", AffCode: "appealing"},
+				{Username: "unverified", AffCode: "unverified"},
+				{Username: "enterprise", AffCode: "enterprise"},
+				{Username: "admin", AffCode: "admin", Role: common.RoleAdminUser},
+				{Username: "legacy-disabled", AffCode: "disabled", Status: common.UserStatusDisabled},
+			}
+			require.NoError(t, db.Create(&users).Error)
+			target, other, enterprise, admin, disabled := users[0], users[1], users[2], users[3], users[4]
+			creditHash := common.GenerateHMAC("restriction-enterprise-fixture")
+			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+				return CreateVerifiedIdentityWithTx(tx, &IdentityVerification{UserId: enterprise.Id, CreditCodeHash: &creditHash})
+			}))
+			preview, err := CountIdentityVerificationTargets()
+			require.NoError(t, err)
+			require.EqualValues(t, 2, preview)
+			_, err = RequirePersonalIdentity(admin.Id, admin.Role, 0, "root-only")
+			require.ErrorIs(t, err, ErrAccountRestrictionConflict)
+			_, err = RequirePersonalIdentity(admin.Id, admin.Role, enterprise.Id, "ordinary-only")
+			require.ErrorIs(t, err, ErrAccountRestrictionConflict)
+			request, err := RequirePersonalIdentity(admin.Id, common.RoleRootUser, 0, "sitewide")
+			require.NoError(t, err)
+			require.EqualValues(t, 2, request.Affected)
+			retry, err := RequirePersonalIdentity(admin.Id, common.RoleRootUser, 0, "sitewide")
+			require.NoError(t, err)
+			assert.Equal(t, request, retry)
+			for _, excluded := range []User{enterprise, admin, disabled} {
+				access, err := ReadAccountAccess(excluded.Id)
+				require.NoError(t, err)
+				assert.Zero(t, access.RequireIdentityID)
+				assert.Equal(t, excluded.Status, access.Status)
+			}
+			stale, err := ReadAccountAccess(target.Id)
+			require.NoError(t, err)
+			require.Equal(t, request.ID, stale.RequireIdentityID)
+			next, err := RequirePersonalIdentity(admin.Id, admin.Role, target.Id, "repeat")
+			require.NoError(t, err)
+			require.NotEqual(t, request.ID, next.ID)
+			require.ErrorIs(t, db.Transaction(func(tx *gorm.DB) error {
+				return CompletePersonalIdentity(tx, stale)
+			}), ErrAccountRestrictionConflict)
+
+			ban, err := BanAccount(target.Id, admin.Role, "Policy violation")
+			require.NoError(t, err)
+			access, err := ReadAccountAccess(target.Id)
+			require.NoError(t, err)
+			require.Equal(t, next.ID, access.RequireIdentityID)
+			require.Equal(t, ban.ID, access.ActiveBanID)
+			_, err = CreateAccountAppeal(other.Id, common.RoleCommonUser, ban.ID, access.AccountAccessVersion, "Review", "Please review the suspension.")
+			require.ErrorIs(t, err, ErrAccountRestrictionConflict)
+			ticketID, err := CreateAccountAppeal(target.Id, common.RoleCommonUser, ban.ID, access.AccountAccessVersion, "Review", "Please review the suspension.")
+			require.NoError(t, err)
+			repeated, err := CreateAccountAppeal(target.Id, common.RoleCommonUser, ban.ID, access.AccountAccessVersion, "Another appeal", "Another message")
+			require.NoError(t, err)
+			assert.Equal(t, ticketID, repeated)
+			_, err = GetSupportTicket(db, ticketID, other.Id, false)
+			require.ErrorIs(t, err, ErrSupportTicketNotFound)
+			closed := SupportTicketStatusClosed
+			require.NoError(t, UpdateSupportTicket(db, ticketID, SupportTicketUpdate{Status: &closed}, true, admin.Id))
+			afterClosure, err := ReadAccountAccess(target.Id)
+			require.NoError(t, err)
+			assert.Equal(t, access.ActiveBanID, afterClosure.ActiveBanID)
+			require.Error(t, DecideAccountAppeal(admin.Id, common.RoleCommonUser, ticketID, "approved", "Approval outside management scope"))
+
+			decisions := make(chan error, 2)
+			start := make(chan struct{})
+			for range 2 {
+				go func() {
+					<-start
+					decisions <- DecideAccountAppeal(admin.Id, admin.Role, ticketID, "approved", "Appeal accepted")
+				}()
+			}
+			close(start)
+			outcomes := []error{<-decisions, <-decisions}
+			assert.ElementsMatch(t, []error{nil, ErrAccountRestrictionConflict}, outcomes)
+			afterAppeal, err := ReadAccountAccess(target.Id)
+			require.NoError(t, err)
+			assert.Zero(t, afterAppeal.ActiveBanID)
+			assert.Equal(t, next.ID, afterAppeal.RequireIdentityID)
+			assert.Equal(t, access.AccountAccessVersion, afterAppeal.AccountAccessVersion)
+
+			newBan, err := BanAccount(target.Id, admin.Role, "Later violation")
+			require.NoError(t, err)
+			require.ErrorIs(t, DecideAccountAppeal(admin.Id, admin.Role, ticketID, "approved", "Replay"), ErrAccountRestrictionConflict)
+			afterReban, err := ReadAccountAccess(target.Id)
+			require.NoError(t, err)
+			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+				return CompletePersonalIdentity(tx, afterReban)
+			}))
+			afterIdentity, err := ReadAccountAccess(target.Id)
+			require.NoError(t, err)
+			assert.Equal(t, newBan.ID, afterIdentity.ActiveBanID)
+			assert.Zero(t, afterIdentity.RequireIdentityID)
+			assert.Equal(t, afterReban.AccountAccessVersion, afterIdentity.AccountAccessVersion)
+			require.NoError(t, ReleaseAccountBan(target.Id, admin.Role, newBan.ID))
+			allowed, err := ReadAccountAccess(target.Id)
+			require.NoError(t, err)
+			assert.True(t, allowed.AccountAccessAllowed())
+			assert.Greater(t, allowed.AccountAccessVersion, afterIdentity.AccountAccessVersion)
+
+			pendingIdentity, err := RequirePersonalIdentity(admin.Id, admin.Role, disabled.Id, "disabled-account")
+			require.NoError(t, err)
+			disabledAccess, err := ReadAccountAccess(disabled.Id)
+			require.NoError(t, err)
+			assert.Equal(t, common.UserStatusDisabled, disabledAccess.Status)
+			assert.Equal(t, pendingIdentity.ID, disabledAccess.RequireIdentityID)
+			converted, err := BanAccount(disabled.Id, admin.Role, "Legacy restriction")
+			require.NoError(t, err)
+			convertedAccess, err := ReadAccountAccess(disabled.Id)
+			require.NoError(t, err)
+			require.Equal(t, common.UserStatusEnabled, convertedAccess.Status)
+			rejectedTicket, err := CreateAccountAppeal(disabled.Id, common.RoleCommonUser, converted.ID, convertedAccess.AccountAccessVersion, "Review", "Please reconsider.")
+			require.NoError(t, err)
+			require.NoError(t, DecideAccountAppeal(admin.Id, admin.Role, rejectedTicket, "rejected", "Restriction upheld."))
+			rejectedAccess, err := ReadAccountAccess(disabled.Id)
+			require.NoError(t, err)
+			assert.Equal(t, converted.ID, rejectedAccess.ActiveBanID)
+			detail, err := GetSupportTicket(db, rejectedTicket, disabled.Id, false)
+			require.NoError(t, err)
+			require.NotNil(t, detail.Appeal)
+			assert.Equal(t, "rejected", detail.Appeal.Decision)
+			assert.Equal(t, "Restriction upheld.", detail.Appeal.DecisionNote)
+
+			rollback := errors.New("failed to store the final affected count")
+			require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:fail_identity_request", func(tx *gorm.DB) {
+				if tx.Statement.Model != nil && tx.Statement.Schema != nil && tx.Statement.Schema.Name == "IdentityVerificationRequest" {
+					_ = tx.AddError(rollback)
+				}
+			}))
+			_, err = RequirePersonalIdentity(admin.Id, common.RoleRootUser, 0, "batch-rollback")
+			require.ErrorIs(t, err, rollback)
+			require.NoError(t, db.Callback().Update().Remove("test:fail_identity_request"))
+			_, err = FindIdentityRequirement(admin.Id, 0, "batch-rollback")
+			require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+			accessAfterRollback, err := ReadAccountAccess(target.Id)
+			require.NoError(t, err)
+			assert.Equal(t, allowed.RequireIdentityID, accessAfterRollback.RequireIdentityID)
+			assert.Equal(t, allowed.AccountAccessVersion, accessAfterRollback.AccountAccessVersion)
+
+			pending, err := ReadAccountAccess(other.Id)
+			require.NoError(t, err)
+			require.Equal(t, request.ID, pending.RequireIdentityID)
+			require.ErrorIs(t, CancelPersonalIdentityRequirement(other.Id, common.RoleCommonUser, request.ID), ErrAccountRestrictionConflict)
+			require.ErrorIs(t, CancelPersonalIdentityRequirement(other.Id, admin.Role, next.ID), ErrAccountRestrictionConflict)
+			require.NoError(t, CancelPersonalIdentityRequirement(other.Id, admin.Role, request.ID))
+			cancelled, err := ReadAccountAccess(other.Id)
+			require.NoError(t, err)
+			assert.True(t, cancelled.AccountAccessAllowed())
+			assert.Greater(t, cancelled.AccountAccessVersion, pending.AccountAccessVersion)
+			require.ErrorIs(t, db.Transaction(func(tx *gorm.DB) error {
+				return CompletePersonalIdentity(tx, pending)
+			}), ErrAccountRestrictionConflict)
+			require.ErrorIs(t, CancelPersonalIdentityRequirement(other.Id, admin.Role, request.ID), ErrAccountRestrictionConflict)
+
+			require.NoError(t, CancelPersonalIdentityRequirement(disabled.Id, admin.Role, pendingIdentity.ID))
+			stillBanned, err := ReadAccountAccess(disabled.Id)
+			require.NoError(t, err)
+			assert.Equal(t, converted.ID, stillBanned.ActiveBanID)
+			assert.Zero(t, stillBanned.RequireIdentityID)
+			assert.False(t, stillBanned.AccountAccessAllowed())
+
+			require.NoError(t, db.Model(&User{}).Where("id = ?", target.Id).Update("identity_verified", IdentityStatusVerified).Error)
+			reverification, err := RequirePersonalIdentity(admin.Id, admin.Role, target.Id, "verified-account")
+			require.NoError(t, err)
+			require.ErrorIs(t, CancelPersonalIdentityRequirement(target.Id, admin.Role, reverification.ID), ErrAccountRestrictionConflict)
+			stillRequired, err := ReadAccountAccess(target.Id)
+			require.NoError(t, err)
+			assert.Equal(t, reverification.ID, stillRequired.RequireIdentityID)
 		})
 	}
 }

@@ -50,6 +50,16 @@ func (s *BillingSession) Settle(actualQuota int) error {
 	if s.settled {
 		return nil
 	}
+	if funding, ok := s.funding.(*SubscriptionFunding); ok && funding.boundSubscriptionId != 0 {
+		charged, err := model.AdjustIndependentSubscription(funding.requestId, funding.boundSubscriptionId, int64(actualQuota), false)
+		if err != nil {
+			return err
+		}
+		s.relayInfo.SubscriptionPostDelta = charged - s.relayInfo.SubscriptionPreConsumed
+		s.relayInfo.SubscriptionUnchargedQuota = int64(actualQuota) - charged
+		s.settled = true
+		return nil
+	}
 	delta := actualQuota - s.preConsumedQuota
 	if delta == 0 {
 		s.settled = true
@@ -110,6 +120,7 @@ func (s *BillingSession) Refund(c *gin.Context) {
 	tokenConsumed := s.tokenConsumed
 	extraReserved := s.extraReserved
 	subscriptionId := s.relayInfo.SubscriptionId
+	independent := s.relayInfo.BoundSubscriptionId != 0
 	funding := s.funding
 
 	gopool.Go(func() {
@@ -117,7 +128,7 @@ func (s *BillingSession) Refund(c *gin.Context) {
 		if err := funding.Refund(); err != nil {
 			common.SysLog(common.LogText("error refunding billing source: %s", err.Error()))
 		}
-		if extraReserved > 0 && funding.Source() == BillingSourceSubscription && subscriptionId > 0 {
+		if extraReserved > 0 && funding.Source() == BillingSourceSubscription && subscriptionId > 0 && !independent {
 			if err := model.PostConsumeUserSubscriptionDelta(subscriptionId, -int64(extraReserved)); err != nil {
 				common.SysLog(common.LogText("error refunding subscription extra reserved quota: %s", err.Error()))
 			}
@@ -147,7 +158,7 @@ func (s *BillingSession) needsRefundLocked() bool {
 		return true
 	}
 	// 订阅可能在 tokenConsumed=0 时仍预扣了额度
-	if sub, ok := s.funding.(*SubscriptionFunding); ok && sub.preConsumed > 0 {
+	if sub, ok := s.funding.(*SubscriptionFunding); ok && (sub.preConsumed > 0 || sub.boundSubscriptionId != 0) {
 		return true
 	}
 	// 团队密钥不限额度，tokenConsumed 可能为 0，但团队桶已预扣
@@ -197,7 +208,9 @@ func (s *BillingSession) reserve(targetQuota int, requireAvailableQuota bool) er
 	}
 
 	s.preConsumedQuota += delta
-	s.tokenConsumed += delta
+	if s.relayInfo.BoundSubscriptionId == 0 {
+		s.tokenConsumed += delta
+	}
 	s.extraReserved += delta
 	if requireAvailableQuota {
 		s.trusted = false
@@ -225,7 +238,7 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 	}
 
 	// ---- 1) 预扣令牌额度 ----
-	if effectiveQuota > 0 {
+	if effectiveQuota > 0 && s.relayInfo.BoundSubscriptionId == 0 {
 		if err := PreConsumeTokenQuota(s.relayInfo, effectiveQuota); err != nil {
 			return types.NewErrorWithStatusCode(err, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 		}
@@ -298,7 +311,13 @@ func (s *BillingSession) reserveFunding(delta int, requireAvailableQuota bool) e
 		funding.consumed += delta
 		return nil
 	case *SubscriptionFunding:
-		if err := model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, int64(delta)); err != nil {
+		var err error
+		if funding.boundSubscriptionId != 0 {
+			_, err = model.AdjustIndependentSubscription(funding.requestId, funding.subscriptionId, int64(s.preConsumedQuota)+int64(delta), true)
+		} else {
+			err = model.PostConsumeUserSubscriptionDelta(funding.subscriptionId, int64(delta))
+		}
+		if err != nil {
 			return types.NewErrorWithStatusCode(
 				errors.New(i18n.Translate(s.lang, i18n.MsgQuotaSubscriptionInsufficient, map[string]any{"Error": err.Error()})),
 				types.ErrorCodeInsufficientUserQuota,
@@ -352,7 +371,7 @@ func (s *BillingSession) rollbackFundingReserve(delta int) {
 }
 
 func (s *BillingSession) reserveToken(delta int) error {
-	if delta <= 0 || s.relayInfo.IsPlayground {
+	if delta <= 0 || s.relayInfo.IsPlayground || s.relayInfo.BoundSubscriptionId != 0 {
 		return nil
 	}
 	if err := PreConsumeTokenQuota(s.relayInfo, delta); err != nil {
@@ -501,17 +520,19 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 
 	trySubscription := func() (*BillingSession, *types.NewAPIError) {
 		subConsume := int64(preConsumedQuota)
-		if subConsume <= 0 {
+		if subConsume <= 0 && relayInfo.BoundSubscriptionId == 0 {
 			subConsume = 1
 		}
 		session := &BillingSession{
 			relayInfo: relayInfo,
 			lang:      i18n.StatedLang(c),
 			funding: &SubscriptionFunding{
-				requestId: relayInfo.RequestId,
-				userId:    relayInfo.UserId,
-				modelName: relayInfo.GetBillingModelName(),
-				amount:    subConsume,
+				boundSubscriptionId: relayInfo.BoundSubscriptionId,
+				keyDigest:           relayInfo.TokenKey,
+				requestId:           relayInfo.RequestId,
+				userId:              relayInfo.UserId,
+				modelName:           relayInfo.GetBillingModelName(),
+				amount:              subConsume,
 			},
 		}
 		// 必须传 subConsume 而非 preConsumedQuota，保证 SubscriptionFunding.amount、
@@ -522,6 +543,9 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		return session, nil
 	}
 
+	if relayInfo.BoundSubscriptionId != 0 {
+		return trySubscription()
+	}
 	switch pref {
 	case "subscription_only":
 		return trySubscription()

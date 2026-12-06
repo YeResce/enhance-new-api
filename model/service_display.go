@@ -20,14 +20,78 @@ type ServiceDisplayBlock struct {
 }
 
 type ServiceDisplayConfig struct {
-	Mode        string                `json:"mode"`
-	Style       string                `json:"style"`
-	Theme       string                `json:"theme"`
-	Description string                `json:"description"`
-	Badge       string                `json:"badge"`
-	Highlights  []string              `json:"highlights"`
-	Fields      []string              `json:"fields"`
-	Blocks      []ServiceDisplayBlock `json:"blocks"`
+	Mode                string                `json:"mode"`
+	Style               string                `json:"style"`
+	Theme               string                `json:"theme"`
+	Popular             bool                  `json:"popular,omitempty"`
+	UsageReferencePrice float64               `json:"usage_reference_price,omitempty"`
+	Description         string                `json:"description"`
+	Badge               string                `json:"badge"`
+	Highlights          []string              `json:"highlights"`
+	Fields              []string              `json:"fields"`
+	Blocks              []ServiceDisplayBlock `json:"blocks"`
+}
+
+const SubscriptionMarketingDisplayOptionKey = "subscription.marketing_display"
+
+const (
+	SubscriptionMarketingSavings    = "savings"
+	SubscriptionMarketingHighlights = "highlights"
+)
+
+type SubscriptionMarketingDisplayConfig struct {
+	Enabled bool     `json:"enabled"`
+	Modules []string `json:"modules"`
+}
+
+func DefaultSubscriptionMarketingDisplayConfig() SubscriptionMarketingDisplayConfig {
+	return SubscriptionMarketingDisplayConfig{
+		Enabled: true,
+		Modules: []string{SubscriptionMarketingSavings, SubscriptionMarketingHighlights},
+	}
+}
+
+func DefaultSubscriptionMarketingDisplayConfigJSON() string {
+	data, _ := common.Marshal(DefaultSubscriptionMarketingDisplayConfig())
+	return string(data)
+}
+
+func CanonicalSubscriptionMarketingDisplayConfigJSON(raw string) (string, error) {
+	if len(raw) > 1024 {
+		return "", common.NewMessage("Subscription marketing display configuration is too large")
+	}
+	var config SubscriptionMarketingDisplayConfig
+	if err := common.UnmarshalJsonStr(raw, &config); err != nil || config.Modules == nil {
+		return "", common.NewMessage("Subscription marketing display configuration must be valid JSON")
+	}
+	seen := make(map[string]struct{}, len(config.Modules))
+	for _, module := range config.Modules {
+		if module != SubscriptionMarketingSavings && module != SubscriptionMarketingHighlights {
+			return "", common.NewMessage("Subscription marketing display module is invalid")
+		}
+		if _, exists := seen[module]; exists {
+			return "", common.NewMessage("Subscription marketing display modules cannot be repeated")
+		}
+		seen[module] = struct{}{}
+	}
+	data, err := common.Marshal(config)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+func ParseSubscriptionMarketingDisplayConfig(raw string) SubscriptionMarketingDisplayConfig {
+	config := DefaultSubscriptionMarketingDisplayConfig()
+	if raw == "" {
+		return config
+	}
+	var parsed SubscriptionMarketingDisplayConfig
+	canonical, err := CanonicalSubscriptionMarketingDisplayConfigJSON(raw)
+	if err != nil || common.UnmarshalJsonStr(canonical, &parsed) != nil {
+		return config
+	}
+	return parsed
 }
 
 const (
@@ -116,7 +180,8 @@ func ValidateServiceDisplayConfig(raw, kind string) error {
 	}
 	if utf8.RuneCountInString(config.Description) > 500 ||
 		utf8.RuneCountInString(config.Badge) > 32 ||
-		len(config.Highlights) > 8 {
+		len(config.Highlights) > 8 ||
+		config.UsageReferencePrice < 0 || config.UsageReferencePrice > 999999999 {
 		return common.NewMessage("Service display content exceeds the allowed length")
 	}
 	seenHighlights := make(map[string]struct{}, len(config.Highlights))
