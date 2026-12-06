@@ -45,7 +45,7 @@ export function getApiKeyFormSchema(t: TFunction, maxAutoGroups = 5) {
       auto_groups_mode: z.enum(['inherit', 'custom']),
       auto_groups: z.array(z.string()),
       cross_group_retry: z.boolean().optional(),
-      tokenCount: z.number().min(1).optional(),
+      tokenCount: z.number().int().min(1).nullish(),
     })
     .superRefine((data, ctx) => {
       if (data.group === 'auto') {
@@ -129,6 +129,17 @@ export function getApiKeyFormDefaultValues(
     auto_groups: [],
     cross_group_retry: defaultUseAutoGroup,
   }
+}
+
+export function getApiKeyBatchName(name: string, index: number): string {
+  if (index === 0) return name
+  const suffix = Math.random().toString(36).slice(2, 8)
+  const encoder = new TextEncoder()
+  const characters = [...name].slice(0, 50)
+  while (encoder.encode(characters.join('')).length + suffix.length + 1 > 50) {
+    characters.pop()
+  }
+  return `${characters.join('')}-${suffix}`
 }
 
 // ============================================================================

@@ -16,158 +16,216 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useState } from 'react'
-import { useTranslation } from 'react-i18next'
+import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
+import { useTranslation } from 'react-i18next'
 
-import { StatusBadge } from '@/components/status-badge'
-import { TitledCard } from '@/components/ui/titled-card'
-import { Button } from '@/components/ui/button'
+import { ArcoCard } from '@/components/arco'
+import { buttonVariants } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
-import { Skeleton } from '@/components/ui/skeleton'
-import { formatQuota } from '@/lib/format'
-import { getTeamUsageSummary } from '../api'
-import type { TeamSelfData, TeamUsageSummary } from '../types'
+import { Separator } from '@/components/ui/separator'
+import { toIntlLocale } from '@/i18n/languages'
+import {
+  formatDateStr,
+  formatNumber,
+  formatQuota,
+  formatTimestampToDate,
+} from '@/lib/format'
 
-interface Props {
+import { teamUsageSummaryQuery } from '../queries'
+import type { TeamSelfData } from '../types'
+import { TeamUsageSummary } from './team-usage-summary'
+
+const linkClassName = buttonVariants({
+  variant: 'outline',
+  size: 'sm',
+  className: 'h-auto min-h-7 whitespace-normal',
+})
+const cardHeaderClassName =
+  'h-auto min-h-11 flex-wrap gap-y-1 py-2 [&_h3]:whitespace-normal'
+
+export function TeamOverview(props: {
   self: TeamSelfData
-  onRefresh: () => void | Promise<void>
-}
+  canViewTeamUsage: boolean
+}) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const { member, seat, subscription, quota } = props.self
+  const usage = useQuery({
+    ...teamUsageSummaryQuery(props.self),
+    enabled: props.canViewTeamUsage,
+  })
+  const seats =
+    !usage.isError && props.canViewTeamUsage ? usage.data?.seats : null
+  const seatCounts = seats && [
+    { label: t('Active'), count: seats.active ?? 0 },
+    { label: t('Available'), count: seats.available ?? 0 },
+    { label: t('Invited'), count: seats.invited ?? 0 },
+    { label: t('Locked'), count: seats.locked ?? 0 },
+  ]
 
-const teamStatusVariant: Record<string, 'success' | 'warning' | 'danger' | 'neutral'> =
-  {
-    active: 'success',
-    grace: 'warning',
-    frozen: 'danger',
-    dissolved: 'neutral',
-  }
-
-// TeamOverview renders the workbench status banner, quota card and seat card
-// (§10.2 工作台).
-export function TeamOverview(props: Props) {
-  const { t } = useTranslation()
-  const { team, member, seat, subscription, quota } = props.self
-  const [summary, setSummary] = useState<TeamUsageSummary | null>(null)
-  const [seats, setSeats] = useState<Record<string, number> | null>(null)
-
-  useEffect(() => {
-    const load = async () => {
-      const res = await getTeamUsageSummary()
-      if (res.success && res.data) {
-        setSummary(res.data.summary)
-        setSeats(res.data.seats ?? null)
-      }
-    }
-    void load()
-  }, [props.onRefresh])
-
-  const poolGranted = quota?.pool_cycle_granted ?? 0
-  const poolUsed = quota?.pool_cycle_used ?? 0
-  const seatGranted = seat?.cycle_granted ?? 0
-  const seatUsed = seat?.cycle_used ?? 0
-  const baseTotal = quota?.pool_cycle_granted ? poolGranted : seatGranted
-  const baseUsed = quota?.pool_cycle_granted ? poolUsed : seatUsed
-  const percent = baseTotal > 0 ? Math.min(100, Math.round((baseUsed / baseTotal) * 100)) : 0
+  const sharedPool = quota?.pool_cycle_granted != null
+  const baseTotal =
+    (sharedPool ? quota.pool_cycle_granted : seat?.cycle_granted) ?? 0
+  const baseUsed = (sharedPool ? quota.pool_cycle_used : seat?.cycle_used) ?? 0
+  const addonBalance =
+    (sharedPool ? quota.pool_addon_balance : seat?.addon_balance) ?? 0
+  const percent =
+    baseTotal > 0 ? Math.min(100, Math.round((baseUsed / baseTotal) * 100)) : 0
 
   return (
-    <div className='flex flex-col gap-4'>
-      <TitledCard
-        title={team?.name ?? t('Team')}
-        description={t('Team status and subscription')}
-        icon={<span />}
-        disableHoverEffect
-        contentClassName='space-y-4'
-      >
-        <div className='flex flex-wrap items-center gap-2'>
-          <StatusBadge
-            label={t(team?.status?.toUpperCase() || 'ACTIVE')}
-            variant={teamStatusVariant[team?.status ?? ''] ?? 'neutral'}
-            copyable={false}
-          />
-          {subscription ? (
-            <span className='text-muted-foreground text-xs'>
-              {t('Subscription ends')}: {new Date(subscription.end_time * 1000).toLocaleString()}
-            </span>
-          ) : (
-            <span className='text-muted-foreground text-xs'>
-              {t('No active subscription')}
-            </span>
-          )}
-          <span className='flex-1' />
-          <Button size='sm' variant='outline' render={<Link to='/team-plans' />}>
-            {t('Purchase Seats')}
-          </Button>
-        </div>
-      </TitledCard>
-
-      <TitledCard
+    <div className='grid min-w-0 gap-4 xl:grid-cols-2'>
+      <ArcoCard
         title={t('Quota')}
-        icon={<span />}
-        disableHoverEffect
-        contentClassName='space-y-3'
+        headerClassName={cardHeaderClassName}
+        extra={
+          <Link
+            className={linkClassName}
+            to='/team/$section'
+            params={{ section: 'usage' }}
+          >
+            {t('View usage')}
+          </Link>
+        }
+        bodyClassName='gap-3'
       >
-        {!summary ? (
-          <Skeleton className='h-16 w-full' />
-        ) : (
-          <div className='space-y-3'>
-            <Progress value={percent} className='h-2' />
-            <div className='text-muted-foreground flex flex-wrap gap-x-6 gap-y-1 text-xs'>
-              <span>
-                {t('Base used')} / {t('Base total')}: {formatQuota(baseUsed)} /{' '}
-                {formatQuota(baseTotal)}
+        <p className='text-muted-foreground text-sm'>
+          {sharedPool ? t('Shared quota pool') : t('Independent seat quota')}
+        </p>
+        <dl className='grid grid-cols-2 gap-3 text-sm'>
+          <div className='min-w-0'>
+            <dt className='text-muted-foreground'>
+              {t('Base used')} / {t('Base total')}
+            </dt>
+            <dd className='font-semibold [overflow-wrap:anywhere] tabular-nums'>
+              <span className='text-2xl'>{formatQuota(baseUsed)}</span>
+              <span className='text-muted-foreground text-base font-medium'>
+                {' '}
+                / {formatQuota(baseTotal)}
               </span>
-              <span>
-                {t('Add-on balance')}: {formatQuota(seat?.addon_balance ?? quota?.pool_addon_balance ?? 0)}
-              </span>
-              <span>
-                {t('Cycle')}: {subscription ? new Date(subscription.cycle_start * 1000).toLocaleDateString() : '-'} →{' '}
-                {subscription ? new Date(subscription.cycle_end * 1000).toLocaleDateString() : '-'}
-              </span>
-            </div>
-            <div className='text-muted-foreground flex flex-wrap gap-x-6 gap-y-1 text-xs'>
-              <span>
-                {t('Requests')}: {summary.requests}
-              </span>
-              <span>
-                {t('Total Tokens')}: {summary.total_tokens}
-              </span>
-            </div>
+            </dd>
           </div>
-        )}
-      </TitledCard>
-
-      <TitledCard
-        title={t('Seats')}
-        icon={<span />}
-        disableHoverEffect
-        contentClassName='space-y-3'
+          <div className='min-w-0'>
+            <dt className='text-muted-foreground'>{t('Add-on balance')}</dt>
+            <dd className='text-2xl font-semibold [overflow-wrap:anywhere] tabular-nums'>
+              {formatQuota(addonBalance)}
+            </dd>
+          </div>
+        </dl>
+        <Progress value={percent} aria-label={t('Base used')} />
+        {subscription &&
+          subscription.cycle_start > 0 &&
+          subscription.cycle_end > 0 && (
+            <p className='text-muted-foreground text-xs tabular-nums'>
+              {t('Cycle')} ·{' '}
+              {formatDateStr(new Date(subscription.cycle_start * 1000))} –{' '}
+              {formatDateStr(new Date(subscription.cycle_end * 1000))}
+            </p>
+          )}
+      </ArcoCard>
+      <ArcoCard
+        title={t('Subscription')}
+        headerClassName={cardHeaderClassName}
+        extra={
+          <Link
+            className={linkClassName}
+            to='/team/$section'
+            params={{ section: 'billing' }}
+          >
+            {t('View billing')}
+          </Link>
+        }
       >
-        {seats ? (
-          <div className='text-muted-foreground flex flex-wrap gap-x-6 gap-y-1 text-xs'>
-            <span>
-              {t('Active')}: {seats.active ?? 0}
-            </span>
-            <span>
-              {t('Available')}: {seats.available ?? 0}
-            </span>
-            <span>
-              {t('Invited')}: {seats.invited ?? 0}
-            </span>
-            <span>
-              {t('Locked')}: {seats.locked ?? 0}
-            </span>
-            <span>
-              {t('My seat')}: {seat ? `#${seat.seat_index} (${seat.status})` : '-'}
-            </span>
-            <span className='flex-1' />
-            <span>
-              {t('Member usage')}: {member?.cycle_base_used ?? 0} quota
-            </span>
-          </div>
+        {subscription ? (
+          <dl className='flex flex-wrap gap-x-8 gap-y-3 text-sm'>
+            <div>
+              <dt className='text-muted-foreground'>
+                {t('Subscription ends')}
+              </dt>
+              <dd className='text-xl font-semibold tabular-nums'>
+                {formatTimestampToDate(subscription.end_time)}
+              </dd>
+            </div>
+            <div>
+              <dt className='text-muted-foreground'>{t('Seats')}</dt>
+              <dd className='font-medium tabular-nums'>
+                {formatNumber(subscription.seat_count, locale)}
+              </dd>
+            </div>
+          </dl>
         ) : (
-          <Skeleton className='h-10 w-full' />
+          <p className='text-muted-foreground text-sm'>
+            {t('No active subscription')}
+          </p>
         )}
-      </TitledCard>
+      </ArcoCard>
+      <ArcoCard
+        title={t('Members & Seats')}
+        headerClassName={cardHeaderClassName}
+        extra={
+          <Link
+            className={linkClassName}
+            to='/team/$section'
+            params={{ section: 'members' }}
+          >
+            {t('View members')}
+          </Link>
+        }
+        bodyClassName='gap-3'
+      >
+        <h4 className='text-sm font-medium'>{t('My membership')}</h4>
+        <dl className='grid grid-cols-2 gap-3 text-sm sm:grid-cols-3'>
+          <div>
+            <dt className='text-muted-foreground'>{t('Role')}</dt>
+            <dd>{member ? t(member.role.toUpperCase()) : '—'}</dd>
+          </div>
+          <div>
+            <dt className='text-muted-foreground'>{t('Status')}</dt>
+            <dd>
+              {member
+                ? t(member.status.toUpperCase().replaceAll('_', ' '))
+                : '—'}
+            </dd>
+          </div>
+          <div>
+            <dt className='text-muted-foreground'>{t('My seat')}</dt>
+            <dd className='tabular-nums'>
+              {seat
+                ? `#${formatNumber(seat.seat_index, locale)}`
+                : t('No seat assigned')}
+            </dd>
+          </div>
+        </dl>
+        {seatCounts && (
+          <>
+            <Separator />
+            <h4 className='text-sm font-medium'>{t('Seats')}</h4>
+            <dl className='grid grid-cols-2 gap-3 text-sm sm:grid-cols-4'>
+              {seatCounts.map(({ label, count }) => (
+                <div key={label}>
+                  <dt className='text-muted-foreground'>{label}</dt>
+                  <dd className='font-medium tabular-nums'>
+                    {formatNumber(count, locale)}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </>
+        )}
+      </ArcoCard>
+      <TeamUsageSummary
+        self={props.self}
+        canViewTeamUsage={props.canViewTeamUsage}
+        action={
+          <Link
+            className={linkClassName}
+            to='/team/$section'
+            params={{ section: 'usage' }}
+          >
+            {t('View usage details')}
+          </Link>
+        }
+      />
     </div>
   )
 }

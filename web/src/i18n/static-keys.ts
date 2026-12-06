@@ -1077,4 +1077,17 @@ export const STATIC_I18N_KEYS = [
   'Updated',
   'You',
   '{{count}} messages',
+  // Team workspace navigation.
+  'Workspace home',
+  'Team management',
+  'Resources & subscriptions',
+  'Team configuration',
+  'Overview',
+  'Members & Seats',
+  'Join Requests',
+  'Team Keys',
+  'Invalid IP address or CIDR',
+  'Model is not allowed by the team plan',
+  'Subscription & Billing',
+  'Settings',
 ] as const

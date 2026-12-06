@@ -127,6 +127,7 @@ export function AutoGroupOrderEditor(props: AutoGroupOrderEditorProps) {
         options={candidates}
         value={undefined}
         onValueChange={handleAdd}
+        aria-label={t('Add Auto group')}
         placeholder={
           atLimit
             ? t('Maximum {{max}} groups selected', { max: maxCount })

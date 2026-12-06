@@ -38,11 +38,11 @@ export interface TeamSelfMember {
   status: string
   capabilities: string[]
   model_limits: string
-  base_limit: number
-  cycle_base_used: number
-  cycle_addon_used: number
-  cycle_standard_tokens: number
-  cycle_requests: number
+  base_limit?: number
+  cycle_base_used?: number
+  cycle_addon_used?: number
+  cycle_standard_tokens?: number
+  cycle_requests?: number
   seat_id: number
   seat_status: string
   joined_at: number
@@ -75,10 +75,10 @@ export interface TeamSeat {
   seat_index: number
   status: string
   member_id: number | null
-  cycle_granted: number
-  cycle_used: number
-  allocated_quota: number
-  addon_balance: number
+  cycle_granted?: number
+  cycle_used?: number
+  allocated_quota?: number
+  addon_balance?: number
   start_time: number
   end_time: number
   locked_reason: string
@@ -87,7 +87,8 @@ export interface TeamSeat {
 export interface TeamInvitation {
   id: number
   team_id: number
-  mode: string
+  mode: 'username' | 'email' | 'link'
+  team_name?: string
   invitee_user_id: number
   invitee_hint: string
   seat_id: number
@@ -189,4 +190,8 @@ export interface TeamSelfData {
   seat: TeamSeat | null
   subscription: TeamSubscription | null
   quota: Record<string, number> | null
+  key_groups?: string[]
+  key_models?: string[]
+  key_auto_groups?: string[]
+  max_key_auto_groups?: number
 }

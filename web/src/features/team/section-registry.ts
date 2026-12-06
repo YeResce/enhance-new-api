@@ -16,20 +16,29 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-export const TEAM_SECTIONS = [
-  'overview',
-  'members',
-  'requests',
-  'keys',
-  'usage',
-  'billing',
-  'settings',
-] as const
+export const TEAM_SECTION_LABELS = {
+  overview: 'Overview',
+  members: 'Members & Seats',
+  requests: 'Join Requests',
+  keys: 'Team Keys',
+  usage: 'Usage',
+  billing: 'Subscription & Billing',
+  settings: 'Settings',
+} as const
 
-export type TeamSectionId = (typeof TEAM_SECTIONS)[number]
-
+export type TeamSectionId = keyof typeof TEAM_SECTION_LABELS
 export const TEAM_DEFAULT_SECTION: TeamSectionId = 'overview'
 
+export const TEAM_NAVIGATION: readonly {
+  label: string
+  sections: readonly TeamSectionId[]
+}[] = [
+  { label: 'Workspace home', sections: ['overview'] },
+  { label: 'Team management', sections: ['members', 'requests', 'keys'] },
+  { label: 'Resources & subscriptions', sections: ['usage', 'billing'] },
+  { label: 'Team configuration', sections: ['settings'] },
+]
+
 export function isTeamSectionId(value: string): value is TeamSectionId {
-  return (TEAM_SECTIONS as readonly string[]).includes(value)
+  return Object.hasOwn(TEAM_SECTION_LABELS, value)
 }

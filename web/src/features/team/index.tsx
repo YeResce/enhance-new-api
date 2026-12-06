@@ -16,133 +16,163 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Link, Navigate, useParams } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
-import { Link, useParams } from '@tanstack/react-router'
 
+import { ArcoTag, type ArcoTagTone } from '@/components/arco'
+import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
-import { EmptyState } from '@/components/empty-state'
 import { LoadingState } from '@/components/loading-state'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Button } from '@/components/ui/button'
+import { buttonVariants } from '@/components/ui/button'
+import { requireServerSuccess } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
+
 import { getTeamSelf } from './api'
-import type { TeamSelfData } from './types'
-import { TeamOverview } from './components/team-overview'
-import { TeamMembers } from './components/team-members'
+import { TeamBilling } from './components/team-billing'
+import {
+  TeamInvitationInbox,
+  TeamInvitations,
+} from './components/team-invitations'
 import { TeamJoinRequests } from './components/team-join-requests'
 import { TeamKeys } from './components/team-keys'
-import { TeamUsage } from './components/team-usage'
-import { TeamBilling } from './components/team-billing'
+import { TeamMembers } from './components/team-members'
+import { TeamNavigation } from './components/team-navigation'
+import { TeamOverview } from './components/team-overview'
+import { TeamPage } from './components/team-page'
 import { TeamSettings } from './components/team-settings'
+import { TeamUsage } from './components/team-usage'
+import { teamScope } from './queries'
 import {
   TEAM_DEFAULT_SECTION,
+  TEAM_SECTION_LABELS,
   isTeamSectionId,
-  type TeamSectionId,
 } from './section-registry'
 
-// TeamWorkspace is the /team console: a tabbed workspace over the caller's
-// single team (§10.1). A caller without a team lands on the marketplace.
+const teamStatusTone: Record<string, ArcoTagTone> = {
+  active: 'success',
+  grace: 'warning',
+  frozen: 'danger',
+  dissolved: 'neutral',
+}
+
 export function TeamWorkspace() {
   const { t } = useTranslation()
-  const routeParams = useParams({ strict: false })
-  const [self, setSelf] = useState<TeamSelfData | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [section, setSection] = useState<TeamSectionId>(() => {
-    const raw = routeParams.section
-    return typeof raw === 'string' && isTeamSectionId(raw)
-      ? raw
-      : TEAM_DEFAULT_SECTION
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const { section: routeSection } = useParams({
+    from: '/_authenticated/team/$section',
   })
+  const section = isTeamSectionId(routeSection)
+    ? routeSection
+    : TEAM_DEFAULT_SECTION
+  const {
+    data: self,
+    isPending,
+    isError,
+    refetch,
+  } = useQuery({
+    queryKey: ['team', 'self', userId],
+    queryFn: async () => requireServerSuccess(await getTeamSelf()).data ?? null,
+    meta: { errorToast: false },
+  })
+  const refresh = async () => {
+    await refetch()
+  }
 
-  useEffect(() => {
-    const raw = routeParams.section
-    if (typeof raw === 'string' && isTeamSectionId(raw)) {
-      setSection(raw)
-    }
-  }, [routeParams.section])
+  const team = self?.team
+  const member = self?.member
+  const canManageMembers =
+    member?.role === 'owner' ||
+    member?.capabilities?.includes('manage_members') === true
+  const canViewTeamUsage =
+    member?.role === 'owner' ||
+    member?.capabilities?.includes('view_usage') === true
 
-  const refresh = useCallback(async () => {
-    try {
-      const res = await getTeamSelf()
-      if (res.success) {
-        setSelf(res.data ?? null)
-      }
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    void refresh()
-  }, [refresh])
-
-  if (loading) {
+  if (
+    !isError &&
+    team &&
+    member &&
+    section === 'requests' &&
+    !canManageMembers
+  ) {
     return (
-      <SectionPageLayout>
-        <SectionPageLayout.Title>{t('Team')}</SectionPageLayout.Title>
-        <SectionPageLayout.Content>
-          <LoadingState />
-        </SectionPageLayout.Content>
-      </SectionPageLayout>
+      <Navigate replace to='/team/$section' params={{ section: 'members' }} />
     )
   }
 
-  const hasTeam = !!self?.team && !!self.member
-
   return (
     <SectionPageLayout>
-      <SectionPageLayout.Title>{t('Team')}</SectionPageLayout.Title>
+      <SectionPageLayout.Title>
+        <span title={team?.name}>{team?.name ?? t('Team')}</span>
+      </SectionPageLayout.Title>
+      {team && (
+        <SectionPageLayout.Actions>
+          <ArcoTag dot tone={teamStatusTone[team.status] ?? 'neutral'}>
+            {t(team.status.toUpperCase())}
+          </ArcoTag>
+        </SectionPageLayout.Actions>
+      )}
       <SectionPageLayout.Content>
-        {!hasTeam ? (
-          <EmptyState
-            title={t('You are not in a team yet')}
-            description={t(
-              'Create a team and purchase seats from the team plan marketplace'
-            )}
-            className='py-16'
-            action={
-              <Button render={<Link to='/team-plans' />}>
+        {isPending && <LoadingState />}
+        {isError && <ErrorState onRetry={() => void refresh()} />}
+        {!isPending && !isError && (!team || !member) && (
+          <div className='max-w-3xl space-y-4'>
+            <TeamInvitationInbox
+              key={userId}
+              userId={userId}
+              onRefresh={refresh}
+            />
+            <div className='flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t px-1 pt-3'>
+              <p className='text-muted-foreground text-sm'>
+                {t(
+                  'Create a team and purchase seats from the team plan marketplace'
+                )}
+              </p>
+              <Link
+                to='/team-plans'
+                className={buttonVariants({ variant: 'outline' })}
+              >
                 {t('Browse Team Plans')}
-              </Button>
-            }
-          />
-        ) : (
-          <div className='flex h-full min-h-0 flex-col gap-4'>
-            <Tabs
-              value={section}
-              onValueChange={(v) => {
-                if (v) setSection(v as TeamSectionId)
-              }}
-            >
-              <TabsList>
-                <TabsTrigger value='overview'>{t('Overview')}</TabsTrigger>
-                <TabsTrigger value='members'>{t('Members')}</TabsTrigger>
-                <TabsTrigger value='requests'>{t('Join Requests')}</TabsTrigger>
-                <TabsTrigger value='keys'>{t('Team Keys')}</TabsTrigger>
-                <TabsTrigger value='usage'>{t('Usage')}</TabsTrigger>
-                <TabsTrigger value='billing'>{t('Billing')}</TabsTrigger>
-                <TabsTrigger value='settings'>{t('Settings')}</TabsTrigger>
-              </TabsList>
-            </Tabs>
-            <div className='flex-1 min-h-0'>
-              {section === 'overview' && (
-                <TeamOverview self={self} onRefresh={refresh} />
-              )}
-              {section === 'members' && (
-                <TeamMembers self={self} onRefresh={refresh} />
-              )}
-              {section === 'requests' && (
-                <TeamJoinRequests self={self} onRefresh={refresh} />
-              )}
-              {section === 'keys' && <TeamKeys self={self} />}
-              {section === 'usage' && <TeamUsage />}
-              {section === 'billing' && (
-                <TeamBilling self={self} onRefresh={refresh} />
-              )}
-              {section === 'settings' && (
-                <TeamSettings self={self} onRefresh={refresh} />
-              )}
+              </Link>
             </div>
+          </div>
+        )}
+        {!isError && self && team && member && (
+          <div
+            key={JSON.stringify(teamScope(self))}
+            className='grid min-w-0 items-start gap-4 lg:grid-cols-[11rem_minmax(0,1fr)] xl:grid-cols-[13rem_minmax(0,1fr)]'
+          >
+            <TeamNavigation
+              section={section}
+              canManageMembers={canManageMembers}
+            />
+            {section === 'members' && (
+              <TeamMembers self={self} onRefresh={refresh} />
+            )}
+            {section === 'keys' && <TeamKeys self={self} />}
+            {section !== 'members' && section !== 'keys' && (
+              <TeamPage title={t(TEAM_SECTION_LABELS[section])}>
+                {section === 'overview' && (
+                  <TeamOverview
+                    self={self}
+                    canViewTeamUsage={canViewTeamUsage}
+                  />
+                )}
+                {section === 'requests' && (
+                  <>
+                    <TeamJoinRequests self={self} onRefresh={refresh} />
+                    <TeamInvitations self={self} onRefresh={refresh} />
+                  </>
+                )}
+                {section === 'usage' && (
+                  <TeamUsage self={self} canViewTeamUsage={canViewTeamUsage} />
+                )}
+                {section === 'billing' && <TeamBilling self={self} />}
+                {section === 'settings' && (
+                  <TeamSettings self={self} onRefresh={refresh} />
+                )}
+              </TeamPage>
+            )}
           </div>
         )}
       </SectionPageLayout.Content>

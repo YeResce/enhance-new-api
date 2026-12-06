@@ -16,181 +16,181 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useState } from 'react'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import type { ColumnDef, PaginationState } from '@tanstack/react-table'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { StatusBadge } from '@/components/status-badge'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import { TitledCard } from '@/components/ui/titled-card'
-import { Button } from '@/components/ui/button'
-import { formatQuota } from '@/lib/format'
-import { handleServerError } from '@/lib/handle-server-error'
+import { ArcoCard, ArcoTag } from '@/components/arco'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber, formatQuota, formatTimestampToDate } from '@/lib/format'
+import { requireServerSuccess } from '@/lib/server-error-message'
+
 import { getTeamUsageMembers, getTeamUsageRecords } from '../api'
-import type { TeamUsageMemberRow, TeamUsageRecord } from '../types'
+import { teamMembersQuery, teamScope } from '../queries'
+import type {
+  TeamSelfData,
+  TeamUsageMemberRow,
+  TeamUsageRecord,
+} from '../types'
+import { TeamDataList } from './team-data-list'
+import { TeamUsageSummary } from './team-usage-summary'
 
-// TeamUsage renders the per-member and per-request views (§10.2 用量).
-// Managers with view_usage see everyone; members see their own records.
-export function TeamUsage() {
-  const { t } = useTranslation()
-  const [memberRows, setMemberRows] = useState<TeamUsageMemberRow[]>([])
-  const [records, setRecords] = useState<TeamUsageRecord[]>([])
-  const [total, setTotal] = useState(0)
-  const [page, setPage] = useState(1)
-  const [canViewAll, setCanViewAll] = useState(false)
+export function TeamUsage(props: {
+  self: TeamSelfData
+  canViewTeamUsage: boolean
+}) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const [pagination, setPagination] = useState<PaginationState>({
+    pageIndex: 0,
+    pageSize: 10,
+  })
+  const scope = teamScope(props.self)
+  const canView = props.canViewTeamUsage
+  const members = useQuery({
+    ...teamMembersQuery(props.self),
+    enabled: canView,
+  })
+  const memberUsage = useQuery({
+    queryKey: [...scope, 'member-usage'],
+    queryFn: async () =>
+      (requireServerSuccess(await getTeamUsageMembers()).data ?? []).map(
+        (row) => ({ ...row, id: row.member_id })
+      ),
+    enabled: canView,
+    meta: { errorToast: false },
+  })
+  const records = useQuery({
+    queryKey: [...scope, 'request-records', pagination],
+    queryFn: async () =>
+      requireServerSuccess(
+        await getTeamUsageRecords(pagination.pageIndex + 1, pagination.pageSize)
+      ).data,
+    placeholderData: keepPreviousData,
+    meta: { errorToast: false },
+  })
+  const memberById = new Map(members.data?.map((member) => [member.id, member]))
+  const memberLabel = (id: number) => {
+    const member = memberById.get(id)
+    return (
+      member?.display_name || member?.username || `#${formatNumber(id, locale)}`
+    )
+  }
 
-  const pageSize = 10
-
-  const load = useCallback(
-    async (targetPage: number) => {
-      try {
-        const membersRes = await getTeamUsageMembers()
-        if (membersRes.success && membersRes.data) {
-          setMemberRows(membersRes.data)
-        }
-        const recordsRes = await getTeamUsageRecords(targetPage, pageSize)
-        if (recordsRes.success && recordsRes.data) {
-          setRecords(recordsRes.data.items || [])
-          setTotal(recordsRes.data.total || 0)
-        }
-        setCanViewAll(true)
-      } catch (error) {
-        // view_usage 缺失时接口仅返回自身视图，静默降级
-        setCanViewAll(false)
-        try {
-          const recordsRes = await getTeamUsageRecords(targetPage, pageSize)
-          if (recordsRes.success && recordsRes.data) {
-            setRecords(recordsRes.data.items || [])
-            setTotal(recordsRes.data.total || 0)
-          }
-        } catch (nested) {
-          handleServerError(nested)
-        }
-        handleServerError(error)
-      }
+  const memberColumns: ColumnDef<TeamUsageMemberRow & { id: number }>[] = [
+    {
+      id: 'member',
+      header: t('Member'),
+      meta: { mobileTitle: true },
+      cell: ({ row }) => memberLabel(row.original.member_id),
     },
-    [pageSize]
-  )
-
-  useEffect(() => {
-    void load(page)
-  }, [load, page])
-
-  const totalPages = Math.max(1, Math.ceil(total / pageSize))
+    {
+      id: 'requests',
+      header: t('Requests'),
+      cell: ({ row }) => formatNumber(row.original.requests, locale),
+    },
+    {
+      id: 'base',
+      header: t('Base used'),
+      cell: ({ row }) => formatQuota(row.original.cycle_base_used),
+    },
+    {
+      id: 'addon',
+      header: t('Add-on used'),
+      cell: ({ row }) => formatQuota(row.original.cycle_addon_used),
+    },
+    {
+      id: 'tokens',
+      header: t('Standard Tokens'),
+      cell: ({ row }) => formatNumber(row.original.standard_tokens, locale),
+    },
+    {
+      id: 'limit',
+      header: t('Base limit'),
+      cell: ({ row }) =>
+        row.original.base_limit > 0
+          ? formatQuota(row.original.base_limit)
+          : t('Unlimited'),
+    },
+  ]
+  const recordColumns: ColumnDef<TeamUsageRecord>[] = [
+    {
+      id: 'model',
+      header: t('Model'),
+      meta: { mobileTitle: true },
+      cell: ({ row }) => row.original.model,
+    },
+    {
+      id: 'time',
+      header: t('Time'),
+      cell: ({ row }) => formatTimestampToDate(row.original.created_at),
+    },
+    {
+      id: 'tokens',
+      header: t('Tokens'),
+      cell: ({ row }) => formatNumber(row.original.total_tokens, locale),
+    },
+    {
+      id: 'quota',
+      header: t('Quota'),
+      cell: ({ row }) => formatQuota(row.original.quota),
+    },
+    {
+      id: 'status',
+      header: t('Status'),
+      meta: { mobileBadge: true },
+      cell: ({ row: { original: record } }) => (
+        <ArcoTag
+          dot
+          tone={record.status === 'consumed' ? 'success' : 'neutral'}
+        >
+          {t(record.status.toUpperCase())}
+        </ArcoTag>
+      ),
+    },
+  ]
+  if (canView) {
+    recordColumns.splice(2, 0, {
+      id: 'member',
+      header: t('Member'),
+      cell: ({ row }) => memberLabel(row.original.member_id),
+    })
+  }
 
   return (
-    <div className='flex flex-col gap-4'>
-      <TitledCard
-        title={t('Usage by member')}
-        icon={<span />}
-        disableHoverEffect
-        contentClassName='space-y-3'
-      >
-        <div className='overflow-x-auto'>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t('Member ID')}</TableHead>
-                <TableHead>{t('Requests')}</TableHead>
-                <TableHead>{t('Base used')}</TableHead>
-                <TableHead>{t('Add-on used')}</TableHead>
-                <TableHead>{t('Standard Tokens')}</TableHead>
-                <TableHead>{t('Base limit')}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {memberRows.map((row) => (
-                <TableRow key={row.member_id}>
-                  <TableCell>{row.member_id}</TableCell>
-                  <TableCell>{row.requests}</TableCell>
-                  <TableCell>{formatQuota(row.cycle_base_used)}</TableCell>
-                  <TableCell>{formatQuota(row.cycle_addon_used)}</TableCell>
-                  <TableCell>{row.standard_tokens}</TableCell>
-                  <TableCell>
-                    {row.base_limit > 0 ? formatQuota(row.base_limit) : t('Unlimited')}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      </TitledCard>
-
-      <TitledCard
-        title={t('Usage by request')}
-        description={
-          canViewAll ? undefined : t('Showing your own usage only')
-        }
-        icon={<span />}
-        disableHoverEffect
-        contentClassName='space-y-3'
-      >
-        <div className='overflow-x-auto'>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t('Time')}</TableHead>
-                <TableHead>{t('Member ID')}</TableHead>
-                <TableHead>{t('Model')}</TableHead>
-                <TableHead>{t('Tokens')}</TableHead>
-                <TableHead>{t('Quota')}</TableHead>
-                <TableHead>{t('Status')}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {records.map((record) => (
-                <TableRow key={record.id}>
-                  <TableCell>
-                    {new Date(record.created_at * 1000).toLocaleString()}
-                  </TableCell>
-                  <TableCell>{record.member_id}</TableCell>
-                  <TableCell>{record.model}</TableCell>
-                  <TableCell>{record.total_tokens}</TableCell>
-                  <TableCell>{formatQuota(record.quota)}</TableCell>
-                  <TableCell>
-                    <StatusBadge
-                      label={t(record.status.toUpperCase())}
-                      variant={
-                        record.status === 'consumed' ? 'success' : 'neutral'
-                      }
-                      copyable={false}
-                    />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-        {totalPages > 1 && (
-          <div className='flex items-center justify-end gap-2'>
-            <Button
-              size='sm'
-              variant='outline'
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-            >
-              {t('Previous Page')}
-            </Button>
-            <span className='text-muted-foreground text-xs'>
-              {page} / {totalPages}
-            </span>
-            <Button
-              size='sm'
-              variant='outline'
-              disabled={page >= totalPages}
-              onClick={() => setPage((p) => p + 1)}
-            >
-              {t('Next Page')}
-            </Button>
-          </div>
+    <>
+      <TeamUsageSummary self={props.self} canViewTeamUsage={canView} />
+      {canView && (
+        <ArcoCard title={t('Usage by member')}>
+          <TeamDataList
+            columns={memberColumns}
+            rows={memberUsage.data ?? []}
+            isPending={memberUsage.isPending}
+            isError={memberUsage.isError}
+            retry={() => void memberUsage.refetch()}
+          />
+        </ArcoCard>
+      )}
+      <ArcoCard title={t('Usage by request')}>
+        {!canView && (
+          <p className='text-muted-foreground mb-3 text-sm'>
+            {t('Showing your own usage only')}
+          </p>
         )}
-      </TitledCard>
-    </div>
+        <TeamDataList
+          columns={recordColumns}
+          rows={records.data?.items ?? []}
+          isPending={records.isPending || records.isPlaceholderData}
+          isError={records.isError}
+          retry={() => void records.refetch()}
+          pagination={{
+            state: pagination,
+            onChange: setPagination,
+            total: records.data?.total ?? 0,
+          }}
+        />
+      </ArcoCard>
+    </>
   )
 }

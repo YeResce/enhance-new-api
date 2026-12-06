@@ -17,14 +17,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { CreditCard, Crown, RefreshCw } from 'lucide-react'
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { ArcoCard } from '@/components/arco'
 import { EmptyState } from '@/components/empty-state'
-import { StatusBadge } from '@/components/status-badge'
+import { ErrorState } from '@/components/error-state'
 import { Button } from '@/components/ui/button'
-import { Progress } from '@/components/ui/progress'
+import { IconBadge } from '@/components/ui/icon-badge'
 import {
   Select,
   SelectContent,
@@ -35,13 +36,6 @@ import {
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { TitledCard } from '@/components/ui/titled-card'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
-import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
@@ -51,31 +45,10 @@ import {
   updateBillingPreference,
 } from '../api'
 import type { PlanRecord, UserSubscriptionRecord } from '../types'
-
-function getBillingPreferenceLabel(
-  preference: string,
-  t: (key: string) => string
-): string {
-  switch (preference) {
-    case 'subscription_first':
-      return t('Subscription First')
-    case 'wallet_first':
-      return t('Wallet First')
-    case 'subscription_only':
-      return t('Subscription Only')
-    case 'wallet_only':
-      return t('Wallet Only')
-    default:
-      return preference
-  }
-}
+import { MySubscriptionCard } from './my-subscription-card'
 
 export function MySubscriptionsContent() {
   const { t } = useTranslation()
-
-  const [subscriptionView, setSubscriptionView] = useState<
-    'active' | 'history'
-  >('active')
   const [plans, setPlans] = useState<PlanRecord[]>([])
   const [activeSubscriptions, setActiveSubscriptions] = useState<
     UserSubscriptionRecord[]
@@ -86,43 +59,39 @@ export function MySubscriptionsContent() {
   const [billingPreference, setBillingPreference] =
     useState('subscription_first')
   const [loading, setLoading] = useState(true)
+  const [hasLoadedSubscriptions, setHasLoadedSubscriptions] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
-
-  const fetchPlans = useCallback(async () => {
-    try {
-      const res = requireServerSuccess(await getPublicPlans())
-      if (res.success) {
-        setPlans(res.data || [])
-      }
-    } catch (error) {
-      handleServerError(error)
-      setPlans([])
-    }
-  }, [])
+  const [savingPreference, setSavingPreference] = useState(false)
 
   const fetchSelfSubscription = useCallback(async () => {
     try {
       const res = requireServerSuccess(await getSelfSubscriptionFull())
-      if (res.success && res.data) {
+      if (res.data) {
         setBillingPreference(
           res.data.billing_preference || 'subscription_first'
         )
-        setActiveSubscriptions(res.data.subscriptions || [])
-        setAllSubscriptions(res.data.all_subscriptions || [])
+        setActiveSubscriptions(res.data.subscriptions ?? [])
+        setAllSubscriptions(res.data.all_subscriptions ?? [])
       }
+      setHasLoadedSubscriptions(true)
     } catch (error) {
       handleServerError(error)
     }
   }, [])
 
   useEffect(() => {
-    const init = async () => {
-      setLoading(true)
-      await Promise.all([fetchPlans(), fetchSelfSubscription()])
-      setLoading(false)
+    const fetchPlans = async () => {
+      try {
+        const res = requireServerSuccess(await getPublicPlans())
+        setPlans(res.data ?? [])
+      } catch (error) {
+        handleServerError(error)
+      }
     }
-    init()
-  }, [fetchPlans, fetchSelfSubscription])
+    void Promise.all([fetchPlans(), fetchSelfSubscription()]).finally(() =>
+      setLoading(false)
+    )
+  }, [fetchSelfSubscription])
 
   const handleRefresh = async () => {
     setRefreshing(true)
@@ -135,34 +104,24 @@ export function MySubscriptionsContent() {
 
   const handlePreferenceChange = async (pref: string) => {
     const previous = billingPreference
+    setSavingPreference(true)
     setBillingPreference(pref)
     try {
-      const res = await updateBillingPreference(pref)
-      if (res.success) {
-        toast.success(t('Updated successfully'))
-        const normalized = res.data?.billing_preference || pref
-        setBillingPreference(normalized)
-      } else {
-        handleServerError(res, t('Update failed'))
-        setBillingPreference(previous)
-      }
+      const res = requireServerSuccess(await updateBillingPreference(pref))
+      setBillingPreference(res.data?.billing_preference || pref)
+      toast.success(t('Updated successfully'))
     } catch (error) {
-      handleServerError(error, t('Request failed'))
       setBillingPreference(previous)
+      handleServerError(error, t('Update failed'))
+    } finally {
+      setSavingPreference(false)
     }
   }
-
-  const hasActive = activeSubscriptions.length > 0
-  const disablePref = !hasActive
-  const isSubPref =
-    billingPreference === 'subscription_first' ||
-    billingPreference === 'subscription_only'
 
   const activeSubscriptionIds = useMemo(
     () => new Set(activeSubscriptions.map((record) => record.subscription.id)),
     [activeSubscriptions]
   )
-
   const historySubscriptions = useMemo(
     () =>
       allSubscriptions.filter(
@@ -170,313 +129,237 @@ export function MySubscriptionsContent() {
       ),
     [activeSubscriptionIds, allSubscriptions]
   )
-
-  const visibleSubscriptions =
-    subscriptionView === 'active' ? activeSubscriptions : historySubscriptions
-
   const planTitleMap = useMemo(() => {
-    const map = new Map<number, string>()
-    for (const p of plans) {
-      if (p?.plan?.id) {
-        map.set(p.plan.id, p.plan.title || '')
-      }
+    const titles = new Map<number, string>()
+    for (const record of plans) {
+      if (record?.plan?.id) titles.set(record.plan.id, record.plan.title)
     }
-    return map
+    return titles
   }, [plans])
+  const tabs = [
+    {
+      value: 'active',
+      label: t('Active'),
+      subscriptions: activeSubscriptions,
+      empty: t('No active subscription'),
+    },
+    {
+      value: 'history',
+      label: t('History'),
+      subscriptions: historySubscriptions,
+      empty: t('No subscription records'),
+    },
+  ]
 
-  const getRemainingDays = (sub: UserSubscriptionRecord) => {
-    const endTime = sub?.subscription?.end_time || 0
-    if (!endTime) return 0
-    const now = Date.now() / 1000
-    return Math.max(0, Math.ceil((endTime - now) / 86400))
-  }
-
-  const getUsagePercent = (sub: UserSubscriptionRecord) => {
-    const total = Number(sub?.subscription?.amount_total || 0)
-    const used = Number(sub?.subscription?.amount_used || 0)
-    if (total <= 0) return 0
-    return Math.round((used / total) * 100)
-  }
-
-  if (loading) {
-    return (
-      <div className='flex flex-col gap-4 sm:gap-5'>
-        <TitledCard
-          title={t('Subscriptions')}
-          icon={<Crown className='h-4 w-4' />}
-          iconTone='warning'
-          disableHoverEffect
-          contentClassName='space-y-4'
-        >
-          <Skeleton className='h-8 w-full max-w-sm' />
-          <Skeleton className='h-20 w-full' />
-        </TitledCard>
-        <TitledCard
-          title={t('Billing Preference')}
-          icon={<CreditCard className='h-4 w-4' />}
-          iconTone='info'
-          disableHoverEffect
-          contentClassName='space-y-3'
-        >
-          <Skeleton className='h-9 w-full sm:ml-auto sm:w-64' />
-        </TitledCard>
-      </div>
-    )
+  const noActive = activeSubscriptions.length === 0
+  const preferences = [
+    {
+      value: 'subscription_first',
+      label: t('Subscription First'),
+      disabled: noActive,
+    },
+    { value: 'wallet_first', label: t('Wallet First') },
+    {
+      value: 'subscription_only',
+      label: t('Subscription Only'),
+      disabled: noActive,
+    },
+    { value: 'wallet_only', label: t('Wallet Only') },
+  ]
+  const selectedPreference = preferences.find(
+    ({ value }) => value === billingPreference
+  )
+  let preferenceNote: string | undefined
+  if (selectedPreference?.disabled) {
+    preferenceNote =
+      billingPreference === 'subscription_only'
+        ? t(
+            'Preference saved as {{pref}}, but no active subscription. Requests will be rejected.',
+            { pref: t('Subscription Only') }
+          )
+        : t(
+            'Preference saved as {{pref}}, but no active subscription. Wallet will be used automatically.',
+            { pref: t('Subscription First') }
+          )
   }
 
   return (
-    <div className='flex flex-col gap-4 sm:gap-5'>
-      <TitledCard
-        title={t('Subscriptions')}
-        icon={<Crown className='h-4 w-4' />}
-        iconTone='warning'
-        disableHoverEffect
-        contentClassName='space-y-4'
-      >
-        <Tabs
-          value={subscriptionView}
-          onValueChange={(value) =>
-            setSubscriptionView(value === 'history' ? 'history' : 'active')
-          }
-          className='gap-4'
-        >
-          <div className='flex items-center justify-between gap-2'>
-            <TabsList className='grid w-full max-w-sm grid-cols-2'>
-              <TabsTrigger value='active'>
-                {t('Active')} ({activeSubscriptions.length})
-              </TabsTrigger>
-              <TabsTrigger value='history'>
-                {t('History')} ({historySubscriptions.length})
-              </TabsTrigger>
-            </TabsList>
+    <div className='grid min-w-0 items-start gap-4 @4xl:grid-cols-[minmax(0,1fr)_18rem] @6xl:grid-cols-[minmax(0,1fr)_20rem]'>
+      <ArcoCard
+        aria-labelledby='my-subscriptions-heading'
+        title={<span id='my-subscriptions-heading'>{t('Subscriptions')}</span>}
+        icon={
+          <IconBadge tone='warning'>
+            <Crown className='size-4' aria-hidden='true' />
+          </IconBadge>
+        }
+        extra={
+          hasLoadedSubscriptions && (
             <Button
               variant='ghost'
-              size='icon'
-              className='h-8 w-8 shrink-0'
+              size='icon-sm'
               aria-label={t('Refresh')}
               title={t('Refresh')}
               onClick={handleRefresh}
-              disabled={refreshing}
+              disabled={loading || refreshing || savingPreference}
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`}
+                className={refreshing ? 'animate-spin' : undefined}
+                aria-hidden='true'
               />
             </Button>
-          </div>
-
-          <TabsContent value={subscriptionView} className='mt-0'>
-            {visibleSubscriptions.length === 0 ? (
-              <EmptyState
-                className='min-h-40'
-                title={
-                  subscriptionView === 'active'
-                    ? t('No active subscription')
-                    : t('No subscription records')
-                }
-              />
-            ) : (
-              <div className='max-h-[32rem] space-y-3 overflow-y-auto pr-1'>
-                {visibleSubscriptions.map((sub) => {
-                  const subscription = sub.subscription
-                  const totalAmount = Number(subscription?.amount_total || 0)
-                  const usedAmount = Number(subscription?.amount_used || 0)
-                  const remainAmount =
-                    totalAmount > 0 ? Math.max(0, totalAmount - usedAmount) : 0
-                  const planTitle =
-                    planTitleMap.get(subscription?.plan_id) || ''
-                  const remainDays = getRemainingDays(sub)
-                  const usagePercent = getUsagePercent(sub)
-                  const now = Date.now() / 1000
-                  const isExpired = (subscription?.end_time || 0) < now
-                  const isCancelled = subscription?.status === 'cancelled'
-                  const isActive =
-                    activeSubscriptionIds.has(subscription.id) &&
-                    subscription?.status === 'active' &&
-                    !isExpired
-                  const nextResetTime = subscription?.next_reset_time ?? 0
-                  let statusBadge = (
-                    <StatusBadge
-                      label={t('Expired')}
-                      variant='neutral'
-                      copyable={false}
-                    />
-                  )
-                  if (isActive) {
-                    statusBadge = (
-                      <StatusBadge
-                        label={t('Active')}
-                        variant='success'
-                        copyable={false}
-                      />
-                    )
-                  } else if (isCancelled) {
-                    statusBadge = (
-                      <StatusBadge
-                        label={t('Cancelled')}
-                        variant='neutral'
-                        copyable={false}
-                      />
-                    )
-                  }
-
-                  let endTimeLabel = t('Expired at')
-                  if (isActive) {
-                    endTimeLabel = t('Until')
-                  } else if (isCancelled) {
-                    endTimeLabel = t('Cancelled at')
-                  }
-
-                  return (
-                    <div
-                      key={subscription.id}
-                      className='bg-background rounded-md border p-3 text-xs'
-                    >
-                      <div className='flex items-center justify-between gap-2'>
-                        <div className='flex min-w-0 items-center gap-2'>
-                          <span className='truncate font-medium'>
-                            {planTitle
-                              ? `${planTitle} · ${t('Subscription')} #${subscription.id}`
-                              : `${t('Subscription')} #${subscription.id}`}
-                          </span>
-                          {statusBadge}
-                        </div>
-                        {isActive && (
-                          <span className='text-muted-foreground shrink-0'>
-                            {t('{{count}} days remaining', {
-                              count: remainDays,
-                            })}
-                          </span>
-                        )}
-                      </div>
-                      <div className='text-muted-foreground mt-1.5'>
-                        {endTimeLabel}{' '}
-                        {new Date(
-                          (subscription?.end_time || 0) * 1000
-                        ).toLocaleString()}
-                      </div>
-                      {isActive && nextResetTime > 0 && (
-                        <div className='text-muted-foreground mt-1'>
-                          {t('Next reset')}:{' '}
-                          {new Date(nextResetTime * 1000).toLocaleString()}
-                        </div>
-                      )}
-                      <div className='text-muted-foreground mt-1'>
-                        {t('Total Quota')}:{' '}
-                        {totalAmount > 0 ? (
-                          <Tooltip>
-                            <TooltipTrigger
-                              render={<span className='cursor-help' />}
-                            >
-                              {formatQuota(usedAmount)}/
-                              {formatQuota(totalAmount)} · {t('Remaining')}{' '}
-                              {formatQuota(remainAmount)}
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              {t('Raw Quota')}: {usedAmount}/{totalAmount} ·{' '}
-                              {t('Remaining')} {remainAmount}
-                            </TooltipContent>
-                          </Tooltip>
-                        ) : (
-                          t('Unlimited')
-                        )}
-                        {totalAmount > 0 && (
-                          <span className='ml-2'>
-                            {t('Used')} {usagePercent}%
-                          </span>
-                        )}
-                      </div>
-                      {totalAmount > 0 && isActive && (
-                        <Progress value={usagePercent} className='mt-2 h-1.5' />
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </TabsContent>
-        </Tabs>
-      </TitledCard>
-
-      <TitledCard
-        title={t('Billing Preference')}
-        icon={<CreditCard className='h-4 w-4' />}
-        iconTone='info'
-        disableHoverEffect
-        contentClassName='space-y-3'
+          )
+        }
+        bodyClassName='p-3 sm:p-4'
       >
-        <Select
-          items={[
-            {
-              value: 'subscription_first',
-              label: (
-                <>
-                  {getBillingPreferenceLabel('subscription_first', t)}
-                  {disablePref ? ` (${t('No Active')})` : ''}
-                </>
-              ),
-            },
-            {
-              value: 'wallet_first',
-              label: getBillingPreferenceLabel('wallet_first', t),
-            },
-            {
-              value: 'subscription_only',
-              label: (
-                <>
-                  {getBillingPreferenceLabel('subscription_only', t)}
-                  {disablePref ? ` (${t('No Active')})` : ''}
-                </>
-              ),
-            },
-            {
-              value: 'wallet_only',
-              label: getBillingPreferenceLabel('wallet_only', t),
-            },
-          ]}
-          value={billingPreference}
-          onValueChange={(value) =>
-            value !== null && handlePreferenceChange(value)
-          }
-        >
-          <SelectTrigger className='h-9 w-full sm:ml-auto sm:w-64'>
-            <SelectValue>
-              {getBillingPreferenceLabel(billingPreference, t)}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent alignItemWithTrigger={false}>
-            <SelectGroup>
-              <SelectItem value='subscription_first' disabled={disablePref}>
-                {getBillingPreferenceLabel('subscription_first', t)}
-                {disablePref ? ` (${t('No Active')})` : ''}
-              </SelectItem>
-              <SelectItem value='wallet_first'>
-                {getBillingPreferenceLabel('wallet_first', t)}
-              </SelectItem>
-              <SelectItem value='subscription_only' disabled={disablePref}>
-                {getBillingPreferenceLabel('subscription_only', t)}
-                {disablePref ? ` (${t('No Active')})` : ''}
-              </SelectItem>
-              <SelectItem value='wallet_only'>
-                {getBillingPreferenceLabel('wallet_only', t)}
-              </SelectItem>
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-
-        {disablePref && isSubPref && (
-          <p className='text-muted-foreground text-xs'>
-            {billingPreference === 'subscription_only'
-              ? t(
-                  'Preference saved as {{pref}}, but no active subscription. Requests will be rejected.',
-                  { pref: t('Subscription Only') }
-                )
-              : t(
-                  'Preference saved as {{pref}}, but no active subscription. Wallet will be used automatically.',
-                  { pref: t('Subscription First') }
-                )}
-          </p>
+        {loading && (
+          <div role='status' className='space-y-3'>
+            <span className='sr-only'>{t('Loading...')}</span>
+            <Skeleton className='h-8 w-52 max-w-full' />
+            <Skeleton className='h-40 w-full' />
+          </div>
         )}
-      </TitledCard>
+        {!loading && !hasLoadedSubscriptions && (
+          <ErrorState
+            className='min-h-32 py-4'
+            action={
+              <Button
+                variant='outline'
+                size='sm'
+                onClick={handleRefresh}
+                disabled={refreshing}
+              >
+                {t('Retry')}
+              </Button>
+            }
+          />
+        )}
+        {!loading && hasLoadedSubscriptions && (
+          <Tabs
+            defaultValue='active'
+            className='min-w-0 gap-3'
+            aria-busy={refreshing}
+          >
+            <TabsList
+              aria-label={t('Subscriptions')}
+              className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'
+            >
+              {tabs.map(({ value, label, subscriptions }) => (
+                <TabsTrigger
+                  key={value}
+                  value={value}
+                  className='h-auto min-h-7 max-w-full flex-none whitespace-normal'
+                >
+                  {label} ({subscriptions.length})
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            {tabs.map(({ value, subscriptions, empty }) => (
+              <TabsContent
+                key={value}
+                value={value}
+                className='focus-visible:ring-ring min-w-0 rounded-sm focus-visible:ring-2'
+              >
+                {subscriptions.length === 0 ? (
+                  <EmptyState
+                    title={empty}
+                    icon={Crown}
+                    className='min-h-28 py-3'
+                  />
+                ) : (
+                  <ul className='space-y-3'>
+                    {subscriptions.map(({ subscription }) => (
+                      <li key={subscription.id}>
+                        <MySubscriptionCard
+                          subscription={subscription}
+                          planTitle={planTitleMap.get(subscription.plan_id)}
+                          active={value === 'active'}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </TabsContent>
+            ))}
+          </Tabs>
+        )}
+      </ArcoCard>
+
+      {(loading || hasLoadedSubscriptions) && (
+        <ArcoCard
+          aria-labelledby='billing-preference-heading'
+          title={
+            <span id='billing-preference-heading'>
+              {t('Billing Preference')}
+            </span>
+          }
+          icon={
+            <IconBadge tone='info'>
+              <CreditCard className='size-4' aria-hidden='true' />
+            </IconBadge>
+          }
+          headerClassName='h-auto min-h-11 py-1.5 [&_h3]:whitespace-normal'
+          bodyClassName='gap-3 p-3 sm:p-4'
+        >
+          <p
+            id='billing-preference-description'
+            className='text-muted-foreground text-sm'
+          >
+            {t(
+              'Choose how API requests use your subscription quota and wallet balance.'
+            )}
+          </p>
+          {loading ? (
+            <Skeleton className='h-9 w-full' />
+          ) : (
+            <Select
+              items={preferences}
+              value={billingPreference}
+              disabled={savingPreference || refreshing}
+              onValueChange={(value) =>
+                value !== null && handlePreferenceChange(value)
+              }
+            >
+              <SelectTrigger
+                className='h-9 w-full'
+                aria-labelledby='billing-preference-heading'
+                aria-describedby={
+                  preferenceNote
+                    ? 'billing-preference-description billing-preference-note'
+                    : 'billing-preference-description'
+                }
+              >
+                <SelectValue>
+                  {selectedPreference?.label ?? billingPreference}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {preferences.map(({ value, label, disabled }) => (
+                    <SelectItem
+                      key={value}
+                      value={value}
+                      disabled={disabled}
+                      className='whitespace-normal'
+                    >
+                      {label}
+                      {disabled ? ` (${t('No Active')})` : ''}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          )}
+          {preferenceNote && !loading && (
+            <p
+              id='billing-preference-note'
+              className='bg-muted text-muted-foreground rounded-sm px-3 py-2 text-sm'
+            >
+              {preferenceNote}
+            </p>
+          )}
+        </ArcoCard>
+      )}
     </div>
   )
 }

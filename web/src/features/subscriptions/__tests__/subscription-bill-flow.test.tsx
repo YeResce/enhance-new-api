@@ -24,7 +24,7 @@ import {
   Outlet,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { I18nextProvider, initReactI18next } from 'react-i18next'
@@ -64,6 +64,7 @@ const expiredSubscription = {
 }
 
 beforeEach(async () => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   await i18n.use(initReactI18next).init({
     lng: 'en',
     fallbackLng: 'en',
@@ -121,27 +122,38 @@ it('shows active subscriptions without exposing plan purchases', async () => {
     return { data: { success: true, data: null } }
   })
   await renderPage()
-  expect(await screen.findByText('Pro Plan · Subscription #77')).toBeVisible()
+  const active = await screen.findByRole('tabpanel', { name: 'Active (1)' })
+  expect(
+    within(active).getByRole('heading', { name: 'Pro Plan' })
+  ).toBeVisible()
+  expect(within(active).getByText('Subscription #77')).toBeVisible()
+  const remaining = within(active).getByText('Remaining quota')
+  const expiration = within(active).getByText('Expires at')
+  expect(remaining.compareDocumentPosition(expiration)).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING
+  )
+  expect(
+    within(active).getByRole('progressbar', { name: 'Quota used' })
+  ).toHaveAttribute('aria-valuenow', '10')
   expect(
     screen.getByRole('heading', { name: 'Subscription Management' })
   ).toBeVisible()
   expect(screen.getByText('Subscriptions')).toBeVisible()
   expect(screen.getByText('Billing Preference')).toBeVisible()
-  expect(screen.getByText('Active')).toBeVisible()
+  expect(within(active).getByText('Active')).toBeVisible()
   expect(screen.getByRole('tab', { name: 'Active (1)' })).toHaveAttribute(
     'aria-selected',
     'true'
   )
-  expect(
-    screen.queryByText('Pro Plan · Subscription #78')
-  ).not.toBeInTheDocument()
+  expect(screen.queryByText('Subscription #78')).not.toBeInTheDocument()
   const user = userEvent.setup()
-  await user.click(screen.getByRole('tab', { name: 'History (1)' }))
-  expect(await screen.findByText('Pro Plan · Subscription #78')).toBeVisible()
-  expect(screen.getByText('Expired')).toBeVisible()
-  expect(
-    screen.queryByText('Pro Plan · Subscription #77')
-  ).not.toBeInTheDocument()
+  screen.getByRole('tab', { name: 'Active (1)' }).focus()
+  await user.keyboard('{ArrowRight}{Enter}')
+  const history = await screen.findByRole('tabpanel', { name: 'History (1)' })
+  expect(within(history).getByText('Subscription #78')).toBeVisible()
+  expect(within(history).getByText('Expired')).toBeVisible()
+  expect(within(history).queryByRole('progressbar')).not.toBeInTheDocument()
+  expect(screen.queryByText('Subscription #77')).not.toBeInTheDocument()
   expect(screen.queryByText('Subscription Plans')).not.toBeInTheDocument()
   expect(
     screen.queryByRole('button', { name: 'Subscribe Now' })
@@ -172,8 +184,93 @@ it('shows the empty subscription state without a plan purchase entry', async () 
 
   expect(await screen.findByText('No active subscription')).toBeVisible()
   expect(screen.getByText('Billing Preference')).toBeVisible()
+  const preference = screen.getByRole('combobox', {
+    name: 'Billing Preference',
+  })
+  expect(preference).toHaveAccessibleDescription(
+    /Wallet will be used automatically/
+  )
+  await userEvent.click(preference)
+  expect(
+    screen.getByRole('option', { name: /Subscription Only/ })
+  ).toHaveAttribute('aria-disabled', 'true')
+  expect(
+    screen.getByRole('option', { name: 'Wallet Only' })
+  ).not.toHaveAttribute('aria-disabled', 'true')
   expect(screen.queryByText('No plans available')).not.toBeInTheDocument()
   expect(
     screen.queryByText('Subscribe to a plan for model access')
   ).not.toBeInTheDocument()
+})
+
+it('retries a failed subscription load and shows an unlimited plan without a usage bar', async () => {
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/subscription/plans') {
+      return { data: { success: true, data: [] } }
+    }
+    return { data: { success: false, message: 'Request failed' } }
+  })
+
+  await renderPage()
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+  expect(screen.queryByText('No active subscription')).not.toBeInTheDocument()
+
+  const subscription = { ...activeSubscription, amount_total: 0 }
+  get.mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: {
+        billing_preference: 'wallet_only',
+        subscriptions: [{ subscription }],
+        all_subscriptions: [{ subscription }],
+      },
+    },
+  })
+  await userEvent.click(retry)
+
+  const active = await screen.findByRole('tabpanel', { name: 'Active (1)' })
+  expect(
+    within(active).getByRole('heading', { name: 'Subscription #77' })
+  ).toBeVisible()
+  expect(within(active).getByText('Unlimited')).toBeVisible()
+  expect(within(active).queryByRole('progressbar')).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('combobox', { name: 'Billing Preference' })
+  ).toHaveTextContent('Wallet Only')
+})
+
+it('keeps the saved billing preference when an update is rejected', async () => {
+  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data:
+        url === '/api/subscription/plans'
+          ? []
+          : {
+              billing_preference: 'subscription_first',
+              subscriptions: [{ subscription: activeSubscription }],
+              all_subscriptions: [{ subscription: activeSubscription }],
+            },
+    },
+  }))
+  const put = vi.spyOn(api, 'put').mockResolvedValue({
+    data: { success: false, message: 'Update failed' },
+  })
+  await renderPage()
+  const preference = await screen.findByRole('combobox', {
+    name: 'Billing Preference',
+  })
+  const user = userEvent.setup()
+  preference.focus()
+  await user.keyboard('{Enter}')
+  await user.click(await screen.findByRole('option', { name: 'Wallet Only' }))
+  expect(put).toHaveBeenCalledExactlyOnceWith(
+    '/api/subscription/self/preference',
+    {
+      billing_preference: 'wallet_only',
+    }
+  )
+  await waitFor(() =>
+    expect(preference).toHaveTextContent('Subscription First')
+  )
 })

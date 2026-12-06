@@ -37,7 +37,7 @@ import type {
 
 // Team self overview (§9.2)
 export async function getTeamSelf(): Promise<ApiResponse<TeamSelfData | null>> {
-  const res = await api.get('/api/team/self')
+  const res = await api.get('/api/team/self', { skipErrorHandler: true })
   return res.data
 }
 
@@ -103,7 +103,7 @@ export async function listTeamInvitations(
 }
 
 export async function createTeamInvitation(data: {
-  mode: string
+  mode: TeamInvitation['mode']
   invitee?: string
   role?: string
 }): Promise<ApiResponse<{ invitation: TeamInvitation; token?: string }>> {
@@ -113,6 +113,33 @@ export async function createTeamInvitation(data: {
 
 export async function revokeTeamInvitation(id: number): Promise<ApiResponse> {
   const res = await api.delete(`/api/team/invitations/${id}`)
+  return res.data
+}
+
+export async function listSelfTeamInvitations(): Promise<
+  ApiResponse<TeamInvitation[]>
+> {
+  const res = await api.get('/api/team/invitations/self')
+  return res.data
+}
+
+export async function respondToTeamInvitation(
+  id: number,
+  action: 'accept' | 'decline'
+): Promise<ApiResponse> {
+  const res = await api.post(`/api/team/invitations/${id}/${action}`)
+  return res.data
+}
+
+export async function applyTeamJoinLink(token: string): Promise<ApiResponse> {
+  const res = await api.post('/api/team/invitations/apply', { token })
+  return res.data
+}
+
+export async function resendTeamInvitation(
+  id: number
+): Promise<ApiResponse<{ token?: string }>> {
+  const res = await api.post(`/api/team/invitations/${id}/resend`)
   return res.data
 }
 
@@ -216,7 +243,9 @@ export async function getTeamUsageSummary(): Promise<
     cycle_end?: number
   }>
 > {
-  const res = await api.get('/api/team/usage/summary')
+  const res = await api.get('/api/team/usage/summary', {
+    skipErrorHandler: true,
+  })
   return res.data
 }
 
@@ -251,7 +280,14 @@ export async function createTeamToken(data: {
   owner_user_id: number
   group: string
   model_limits?: string[]
-}): Promise<ApiResponse<{ token: TeamToken; key: string }>> {
+  expired_time?: number
+  remain_quota?: number
+  unlimited_quota?: boolean
+  allow_ips?: string
+  allow_team_quota_query?: boolean
+  auto_groups?: string[]
+  cross_group_retry?: boolean
+}): Promise<ApiResponse<{ token: TeamToken; key?: string }>> {
   const res = await api.post('/api/team/tokens', data)
   return res.data
 }
@@ -259,7 +295,10 @@ export async function createTeamToken(data: {
 export async function revealTeamToken(
   id: number
 ): Promise<ApiResponse<{ key: string }>> {
-  const res = await api.get(`/api/team/tokens/${id}/key`)
+  const res = await api.get(`/api/team/tokens/${id}/key`, {
+    adapter: 'fetch',
+    fetchOptions: { cache: 'no-store' },
+  })
   return res.data
 }
 
